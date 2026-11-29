@@ -1,0 +1,940 @@
+{
+  "description": "App.risk vectors (contract \"Risk tiers\", M3). `permissions` is a manifest permissions object; validate it, then compute the risk from the normalized permissions with the given `home` (the daemon user home directory) and `platform`. `risk` is the expected App.risk (flags sorted). `executionPolicy` is the default app.approve policy when every requested scope is granted as written (null without exec). app.approve computes the same flags from the granted scopes.",
+  "cases": [
+    {
+      "name": "level-2-standard",
+      "permissions": {
+        "level": 2,
+        "features": [
+          "models",
+          "notifications"
+        ],
+        "scopes": {}
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "standard",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "level-1-standard",
+      "permissions": {
+        "level": 1,
+        "features": [],
+        "scopes": {}
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "standard",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "open-external-default-scheme",
+      "permissions": {
+        "level": 2,
+        "features": [
+          "openExternal"
+        ],
+        "scopes": {}
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "standard",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "open-external-https-only-written",
+      "permissions": {
+        "level": 2,
+        "features": [
+          "openExternal"
+        ],
+        "scopes": {
+          "openExternal": {
+            "schemes": [
+              "https"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "standard",
+        "flags": []
+      },
+      "executionPolicy": null,
+      "note": "[\"https\"] is the default, so it is not a non-default scope."
+    },
+    {
+      "name": "open-external-mailto",
+      "permissions": {
+        "level": 2,
+        "features": [
+          "openExternal"
+        ],
+        "scopes": {
+          "openExternal": {
+            "schemes": [
+              "https",
+              "mailto"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "level-2-m3-host-features",
+      "permissions": {
+        "level": 2,
+        "features": [
+          "clipboardWrite",
+          "tray"
+        ],
+        "scopes": {}
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "standard",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "level-3-no-features",
+      "permissions": {
+        "level": 3,
+        "features": [],
+        "scopes": {}
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "standard",
+        "flags": []
+      },
+      "executionPolicy": null,
+      "note": "Only a requested level 3 feature makes the tier scoped."
+    },
+    {
+      "name": "clipboard-read",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "clipboardRead"
+        ],
+        "scopes": {}
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "network-scoped",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "network"
+        ],
+        "scopes": {
+          "network": {
+            "origins": [
+              "https://api.github.com"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "network-any-origin",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "network"
+        ],
+        "scopes": {
+          "network": {
+            "origins": [
+              "*"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "network-any-origin"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "network-private",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "network"
+        ],
+        "scopes": {
+          "network": {
+            "origins": [
+              "http://127.0.0.1:8080"
+            ],
+            "allowPrivateNet": true
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "network-private"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "exec-scoped",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "exec"
+        ],
+        "scopes": {
+          "exec": {
+            "commands": [
+              "git"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": {
+        "exec": "auto"
+      }
+    },
+    {
+      "name": "exec-cwd-approved-dirs",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "exec"
+        ],
+        "scopes": {
+          "exec": {
+            "commands": [
+              "git"
+            ],
+            "cwdMode": "approved-dirs"
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": {
+        "exec": "auto"
+      }
+    },
+    {
+      "name": "exec-any-command",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "exec"
+        ],
+        "scopes": {
+          "exec": {
+            "commands": [
+              "*"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "exec-any-command"
+        ]
+      },
+      "executionPolicy": {
+        "exec": "prompt-each-time"
+      }
+    },
+    {
+      "name": "exec-shell",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "exec"
+        ],
+        "scopes": {
+          "exec": {
+            "commands": [
+              "git"
+            ],
+            "allowShell": true
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "exec-shell"
+        ]
+      },
+      "executionPolicy": {
+        "exec": "prompt-each-time"
+      }
+    },
+    {
+      "name": "exec-cwd-any",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "exec"
+        ],
+        "scopes": {
+          "exec": {
+            "commands": [
+              "git"
+            ],
+            "cwdMode": "any"
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "exec-cwd-any"
+        ]
+      },
+      "executionPolicy": {
+        "exec": "auto"
+      },
+      "note": "cwdMode any is critical but does not change the default policy."
+    },
+    {
+      "name": "exec-all-flags",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "exec"
+        ],
+        "scopes": {
+          "exec": {
+            "commands": [
+              "*"
+            ],
+            "allowShell": true,
+            "cwdMode": "any"
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "exec-any-command",
+          "exec-cwd-any",
+          "exec-shell"
+        ]
+      },
+      "executionPolicy": {
+        "exec": "prompt-each-time"
+      }
+    },
+    {
+      "name": "fs-read-documents",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "~/Documents"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-read-home-is-not-broad",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "~/",
+              "/"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null,
+      "note": "fs-write-broad is for write entries only; a broad read root does not reach sensitive paths."
+    },
+    {
+      "name": "fs-user-pick-only",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead",
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "$USER_PICK"
+            ],
+            "write": [
+              "$USER_PICK"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-home-tilde",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "~/"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-write-broad"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-home-absolute",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "/home/me/"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-write-broad"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-root",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "/"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-write-broad"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-home-ancestor",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "/home"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-write-broad"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-inside-home",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "~/Documents",
+              "/home/me/src"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-sibling-of-home",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "/home/other"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-dot-segments",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "/home/./me/."
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-write-broad"
+        ]
+      },
+      "executionPolicy": null,
+      "note": "\".\" segments and trailing slashes are ignored when paths are compared."
+    },
+    {
+      "name": "fs-read-ssh",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "~/.ssh"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-sensitive"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-read-inside-aws",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "/home/me/.aws/config"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-sensitive"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-gcloud",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "~/.config/gcloud"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-sensitive"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-read-config-is-not-sensitive",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "~/.config"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null,
+      "note": "A root above a sensitive path does not reach it, so it is not flagged."
+    },
+    {
+      "name": "fs-read-sshx-is-not-sensitive",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "~/.sshx"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-read-keychains-mac",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "~/Library/Keychains"
+            ]
+          }
+        }
+      },
+      "home": "/Users/me",
+      "platform": "mac",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-sensitive"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-read-keychains-linux",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "~/Library/Keychains"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "scoped",
+        "flags": []
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-drive-root-windows",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "C:\\"
+            ]
+          }
+        }
+      },
+      "home": "C:\\Users\\me",
+      "platform": "windows",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-write-broad"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "fs-write-users-windows-case",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsWrite"
+        ],
+        "scopes": {
+          "fs": {
+            "write": [
+              "c:\\users"
+            ]
+          }
+        }
+      },
+      "home": "C:\\Users\\me",
+      "platform": "windows",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-write-broad"
+        ]
+      },
+      "executionPolicy": null,
+      "note": "Windows paths compare without case and with either separator."
+    },
+    {
+      "name": "fs-read-ssh-windows",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "fsRead"
+        ],
+        "scopes": {
+          "fs": {
+            "read": [
+              "C:/Users/ME/.ssh"
+            ]
+          }
+        }
+      },
+      "home": "C:\\Users\\me",
+      "platform": "windows",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "fs-sensitive"
+        ]
+      },
+      "executionPolicy": null
+    },
+    {
+      "name": "every-flag",
+      "permissions": {
+        "level": 3,
+        "features": [
+          "network",
+          "exec",
+          "fsRead",
+          "fsWrite"
+        ],
+        "scopes": {
+          "network": {
+            "origins": [
+              "*"
+            ],
+            "allowPrivateNet": true
+          },
+          "exec": {
+            "commands": [
+              "*"
+            ],
+            "allowShell": true,
+            "cwdMode": "any"
+          },
+          "fs": {
+            "read": [
+              "~/.ssh"
+            ],
+            "write": [
+              "/"
+            ]
+          }
+        }
+      },
+      "home": "/home/me",
+      "platform": "linux",
+      "risk": {
+        "tier": "critical",
+        "flags": [
+          "exec-any-command",
+          "exec-cwd-any",
+          "exec-shell",
+          "fs-sensitive",
+          "fs-write-broad",
+          "network-any-origin",
+          "network-private"
+        ]
+      },
+      "executionPolicy": {
+        "exec": "prompt-each-time"
+      }
+    }
+  ]
+}

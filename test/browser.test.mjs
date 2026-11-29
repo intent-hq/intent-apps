@@ -72,9 +72,15 @@ function pipeCdp(proc) {
   return { send, events };
 }
 
-test("template app runs in a plain browser with the mock bridge", { skip: !chrome && !required ? "no Chrome found" : false, timeout: 60_000 }, async () => {
-  assert.ok(chrome, "INTENT_APPS_REQUIRE_BROWSER=1 but no Chrome found (set CHROME_BIN)");
-  const { server, url } = await serveBundle(join(ROOT, "templates/quick-call"), { port: 0 });
+const browserTest = (name, fn) =>
+  test(name, { skip: !chrome && !required ? "no Chrome found" : false, timeout: 60_000 }, async () => {
+    assert.ok(chrome, "INTENT_APPS_REQUIRE_BROWSER=1 but no Chrome found (set CHROME_BIN)");
+    await fn();
+  });
+
+/** Serve a template with the app CSP, open it in headless Chrome and run `fn({ evaluate, waitFor, page })`. */
+async function withTemplatePage(template, fn) {
+  const { server, url } = await serveBundle(join(ROOT, "templates", template), { port: 0 });
   const profile = mkdtempSync(join(tmpdir(), "intent-apps-chrome-"));
   const proc = spawn(
     chrome,
@@ -112,6 +118,26 @@ test("template app runs in a plain browser with the mock bridge", { skip: !chrom
       throw new Error(`timed out waiting for ${expression}`);
     };
 
+    await fn({ evaluate, waitFor, page });
+
+    const csp = await evaluate(`fetch("/").then(() => "fetched", (e) => "blocked")`);
+    assert.equal(csp, "blocked", "connect-src 'none' must block fetch");
+
+    const problems = page.events.filter(
+      (e) =>
+        (e.method === "Runtime.exceptionThrown") ||
+        (e.method === "Log.entryAdded" && e.params.entry.level === "error" && !/connect-src|Refused to connect|Failed to fetch/.test(e.params.entry.text)),
+    );
+    assert.deepEqual(problems.map((p) => JSON.stringify(p.params).slice(0, 300)), []);
+  } finally {
+    proc.kill("SIGKILL");
+    server.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+}
+
+browserTest("quick-call template runs in a plain browser with the mock bridge", () =>
+  withTemplatePage("quick-call", async ({ evaluate, waitFor }) => {
     await waitFor(`document.querySelectorAll("#provider option").length > 0`);
     const state = await evaluate(`({
       badge: !document.getElementById("mock-badge").hidden,
@@ -137,19 +163,25 @@ test("template app runs in a plain browser with the mock bridge", { skip: !chrom
     assert.match(answer.meta, /^mock · mock-upper · /);
     assert.deepEqual(answer.history, ["hello from the browser test"]);
     assert.deepEqual(answer.stored, ["hello from the browser test"]);
+  }),
+);
 
-    const csp = await evaluate(`fetch("/").then(() => "fetched", (e) => "blocked")`);
-    assert.equal(csp, "blocked", "connect-src 'none' must block fetch");
-
-    const problems = page.events.filter(
-      (e) =>
-        (e.method === "Runtime.exceptionThrown") ||
-        (e.method === "Log.entryAdded" && e.params.entry.level === "error" && !/connect-src|Refused to connect|Failed to fetch/.test(e.params.entry.text)),
-    );
-    assert.deepEqual(problems.map((p) => JSON.stringify(p.params).slice(0, 300)), []);
-  } finally {
-    proc.kill("SIGKILL");
-    server.close();
-    rmSync(profile, { recursive: true, force: true });
-  }
-});
+browserTest("repo-glance (level 3) template runs in a plain browser with the mock bridge", () =>
+  withTemplatePage("repo-glance", async ({ evaluate, waitFor }) => {
+    await waitFor(`!document.getElementById("mock-badge").hidden`);
+    await evaluate(`document.getElementById("pick").click()`);
+    await waitFor(`document.getElementById("output").textContent.includes("## main")`);
+    const state = await evaluate(`({
+      repo: document.getElementById("repo").textContent,
+      files: [...document.querySelectorAll("#files li")].map((li) => li.textContent),
+      meta: document.getElementById("output-meta").textContent,
+    })`);
+    assert.equal(state.repo, "/home/mock/projects/demo");
+    assert.deepEqual(state.files, ["README.md", "notes.txt", "src/"]);
+    assert.match(state.meta, /^exit 0 · /);
+    await evaluate(`document.getElementById("git-log").click()`);
+    await waitFor(`document.getElementById("output").textContent.includes("First commit")`);
+    await evaluate(`document.getElementById("copy").click()`);
+    await waitFor(`document.getElementById("status").textContent === "Copied."`);
+  }),
+);

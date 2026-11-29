@@ -15,6 +15,28 @@ export const BRIDGE_ERROR_CODES = [
     "model-unknown",
     "timeout",
     "invalid-params",
+    // M3 (privileged capabilities)
+    "scope-denied",
+    "private-network-blocked",
+    "path-outside-root",
+    "secret-not-bound",
+    "secret-missing",
+    "user-denied",
+    "process-killed",
+    "network-error",
+    "command-not-found",
+    "file-not-found",
+    "file-exists",
+];
+/** M3 denial codes: the call was refused by a scope, a path rule, a secret rule or the user. */
+export const DENIAL_CODES = [
+    "scope-denied",
+    "private-network-blocked",
+    "path-outside-root",
+    "secret-not-bound",
+    "secret-missing",
+    "user-denied",
+    "process-killed",
 ];
 /** The error that every bridge call rejects with. */
 export class IntentError extends Error {

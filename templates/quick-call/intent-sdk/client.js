@@ -1,7 +1,8 @@
 // Vendored from @intent-hq/apps (intent-hq/intent-apps). Do not edit: run `npm run sync-template`.
 import { IntentError, toIntentError } from "./errors.js";
 import { createMockBridge } from "./mock.js";
-import { BRIDGE_VERSION } from "./types.js";
+import { base64ToBytes, textToBase64 } from "./base64.js";
+import { BRIDGE_CALLS, BRIDGE_VERSION } from "./types.js";
 function globalBridge() {
     return globalThis.intent;
 }
@@ -20,37 +21,80 @@ function wrapAsync(fn) {
         }
     };
 }
+/**
+ * Wrap each method of a bridge group. Trailing `undefined` arguments are
+ * dropped, so the host sees `storage.list()` and not `storage.list(undefined)`.
+ * A group the host does not have (an older host) rejects with `not-supported`.
+ */
+function wrapGroup(b, name, methods) {
+    const out = {};
+    for (const m of methods) {
+        out[m] = wrapAsync(async (...a) => {
+            const g = b[name];
+            const fn = g?.[m];
+            if (typeof fn !== "function")
+                throw new IntentError("not-supported", `intent.${name}.${m} is not supported by this host`);
+            while (a.length > 0 && a[a.length - 1] === undefined)
+                a.pop();
+            return fn.apply(g, a);
+        });
+    }
+    return out;
+}
+/** Bridge call names by group: `{ storage: ["get", "set", …], … }`. */
+const GROUPS = {};
+for (const call of BRIDGE_CALLS) {
+    const [g, m] = call.split(".");
+    (GROUPS[g] ??= []).push(m);
+}
 /** Wrap a bridge object (host or mock) as an `IntentClient`. */
 export function wrapBridge(bridge, isMock = false) {
     if (bridge.bridgeVersion !== BRIDGE_VERSION) {
         throw new IntentError("not-supported", `Unsupported bridge version ${String(bridge.bridgeVersion)}`);
     }
     const b = bridge;
+    const g = (k) => wrapGroup(b, k, GROUPS[k]);
+    const fs = g("fs");
+    const readText = async (path) => {
+        const chunks = [];
+        let offset = 0;
+        for (;;) {
+            const r = await fs.read(path, offset === 0 ? undefined : { offset });
+            const bytes = base64ToBytes(r.contentBase64);
+            chunks.push(bytes);
+            offset += r.bytesRead;
+            if (r.eof || r.bytesRead === 0)
+                break;
+        }
+        const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+        let i = 0;
+        for (const c of chunks) {
+            all.set(c, i);
+            i += c.length;
+        }
+        return new TextDecoder("utf-8").decode(all);
+    };
     return {
         bridgeVersion: BRIDGE_VERSION,
         isMock,
         mock: isMock ? (bridge.mock ?? null) : null,
-        app: { info: wrapAsync(() => b.app.info()) },
-        storage: {
-            get: wrapAsync((key) => b.storage.get(key)),
-            set: wrapAsync((key, value) => b.storage.set(key, value)),
-            delete: wrapAsync((key) => b.storage.delete(key)),
-            list: wrapAsync((opts) => opts === undefined ? b.storage.list() : b.storage.list(opts)),
+        app: g("app"),
+        storage: g("storage"),
+        notifications: g("notifications"),
+        models: g("models"),
+        window: g("window"),
+        shortcuts: g("shortcuts"),
+        network: g("network"),
+        exec: g("exec"),
+        fs: {
+            ...fs,
+            readText: wrapAsync(readText),
+            writeText: wrapAsync((path, text, opts) => opts === undefined ? fs.write(path, textToBase64(text)) : fs.write(path, textToBase64(text), opts)),
         },
-        notifications: { show: wrapAsync((n) => b.notifications.show(n)) },
-        models: {
-            list: wrapAsync(() => b.models.list()),
-            complete: wrapAsync((req) => b.models.complete(req)),
-        },
-        window: {
-            setAlwaysOnTop: wrapAsync((on) => b.window.setAlwaysOnTop(on)),
-            close: wrapAsync(() => b.window.close()),
-        },
-        shortcuts: {
-            register: wrapAsync((acc) => b.shortcuts.register(acc)),
-            unregister: wrapAsync((acc) => b.shortcuts.unregister(acc)),
-            unregisterAll: wrapAsync(() => b.shortcuts.unregisterAll()),
-        },
+        clipboard: g("clipboard"),
+        secrets: g("secrets"),
+        os: g("os"),
+        tray: g("tray"),
         on(type, listener) {
             try {
                 return b.on(type, listener);

@@ -7,11 +7,27 @@
 import { toIntentError } from "../errors.js";
 import { BUNDLE_HASH_RE } from "../hash.js";
 import { compareUtf8 } from "../paths.js";
-import { BRIDGE_VERSION, FEATURES, LIMITS, type Feature, type IntentBridge, type Level } from "../types.js";
+import { base64ToText, textToBase64 } from "../base64.js";
+import {
+  BRIDGE_VERSION,
+  FEATURES,
+  HTTP_METHODS,
+  LEVEL3_FEATURES,
+  LIMITS,
+  type ExecutionPolicy,
+  type Feature,
+  type GrantedScopes,
+  type IntentBridge,
+  type Level,
+} from "../types.js";
 
 export interface ComplianceOptions {
-  /** The approved level and features of the session under test. */
-  expect: { level: Level; features: Feature[] };
+  /**
+   * The approved level and features of the session under test. M3: also the
+   * granted scopes and execution policy, when known (checked against
+   * `app.info()`; the M3 checks read them from `app.info()` otherwise).
+   */
+  expect: { level: Level; features: Feature[]; grantedScopes?: GrantedScopes | null; executionPolicy?: ExecutionPolicy | null };
   /** Storage key prefix for the suite's keys. They are deleted at the end. Default `__compliance/`. */
   keyPrefix?: string;
   /** Make one real `models.complete` call (costs a model call on a real host). Default false. */
@@ -26,6 +42,16 @@ export interface ComplianceOptions {
   destructive?: boolean;
   /** Only run checks whose name contains this string. */
   filter?: string;
+  /**
+   * M3: an absolute directory inside a granted read and write root. When
+   * set, the suite creates `<dir>/__intent-compliance-<n>/`, does a
+   * write/read/list/delete round trip in it and deletes it. Default: off.
+   */
+  fsScratchDir?: string;
+  /** M3: write to the clipboard (and read it back with clipboardRead). Default false. */
+  clipboard?: boolean;
+  /** M3: show a real tray item for a moment. Default false. */
+  showTray?: boolean;
 }
 
 export interface ComplianceResult {
@@ -89,7 +115,11 @@ export async function runCompliance(bridge: IntentBridge, opts: ComplianceOption
 
   check("app.info has the AppInfo shape", async () => {
     const info = await bridge.app.info();
-    eq(Object.keys(info).sort(), ["appId", "bridgeVersion", "bundleHash", "features", "level", "name", "platform", "version"], "keys");
+    eq(
+      Object.keys(info).sort(),
+      ["appId", "bridgeVersion", "bundleHash", "executionPolicy", "features", "grantedScopes", "level", "name", "platform", "version"],
+      "keys",
+    );
     assert(typeof info.appId === "string" && info.appId.length >= 3, "appId");
     assert(typeof info.name === "string" && info.name.length > 0, "name");
     assert(typeof info.version === "string", "version");
@@ -99,6 +129,14 @@ export async function runCompliance(bridge: IntentBridge, opts: ComplianceOption
     assert(info.features.every((f) => (FEATURES as readonly string[]).includes(f)), "unknown feature");
     assert(["mac", "windows", "linux", "intent-os"].includes(info.platform), `platform ${info.platform}`);
     eq(info.bridgeVersion, 1, "bridgeVersion");
+    assert(info.grantedScopes === null || (typeof info.grantedScopes === "object" && !Array.isArray(info.grantedScopes)), "grantedScopes");
+    if (!has("exec")) eq(info.executionPolicy, null, "executionPolicy without exec");
+    else {
+      assert(info.executionPolicy !== null, "executionPolicy with exec");
+      assert(["auto", "prompt-each-time"].includes(info.executionPolicy.exec), `executionPolicy ${JSON.stringify(info.executionPolicy)}`);
+    }
+    if (opts.expect.grantedScopes !== undefined) eq(canon(info.grantedScopes), canon(opts.expect.grantedScopes), "grantedScopes");
+    if (opts.expect.executionPolicy !== undefined) eq(info.executionPolicy, opts.expect.executionPolicy, "executionPolicy");
   });
 
   check("storage round-trips JSON values", async () => {
@@ -398,6 +436,8 @@ export async function runCompliance(bridge: IntentBridge, opts: ComplianceOption
     assert(typeof data.usedBytes === "number" && data.usedBytes <= LIMITS.storage.quotaBytes, "usedBytes");
   });
 
+  addPrivilegedChecks(bridge, opts, check, has);
+
   const results: ComplianceResult[] = [];
   for (const c of checks) {
     if (opts.filter !== undefined && !c.name.includes(opts.filter)) continue;
@@ -411,6 +451,267 @@ export async function runCompliance(bridge: IntentBridge, opts: ComplianceOption
   }
   await cleanup(bridge, pfx);
   return results;
+}
+
+/** JSON with sorted object keys, for order-free comparison. */
+function canon(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canon);
+  if (v !== null && typeof v === "object") {
+    return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])]));
+  }
+  return v;
+}
+
+/** A host that never resolves (RFC 2606 .invalid): a broken bridge that lets a call through reaches nothing. */
+const NOWHERE = "https://compliance-check.invalid";
+
+function addPrivilegedChecks(
+  bridge: IntentBridge,
+  opts: ComplianceOptions,
+  check: (name: string, run: () => Promise<void>) => void,
+  has: (f: Feature) => boolean,
+): void {
+  const { level } = opts.expect;
+  const has3 = (f: Feature) => level >= 3 && has(f);
+  const granted = async (): Promise<GrantedScopes> => {
+    if (opts.expect.grantedScopes !== undefined) return opts.expect.grantedScopes ?? {};
+    return (await bridge.app.info()).grantedScopes ?? {};
+  };
+
+  // Feature gates. Each call is harmless if a broken bridge lets it through.
+  const daemonGated: [string, Feature, () => Promise<unknown>][] = [
+    ["network.fetch", "network", () => bridge.network.fetch({ url: `${NOWHERE}/` })],
+    ["exec.run", "exec", () => bridge.exec.run({ command: "intent-compliance-no-such-command" })],
+    ["fs.stat", "fsRead", () => bridge.fs.stat("/__intent_compliance_missing__")],
+    ["fs.list", "fsRead", () => bridge.fs.list("/__intent_compliance_missing__")],
+    ["fs.read", "fsRead", () => bridge.fs.read("/__intent_compliance_missing__")],
+    ["fs.delete", "fsWrite", () => bridge.fs.delete("/__intent_compliance_missing__/x")],
+    ["fs.mkdir", "fsWrite", () => bridge.fs.mkdir("/__intent_compliance_missing__/x")],
+    ["secrets.list", "secrets", () => bridge.secrets.list()],
+    ["secrets.request", "secrets", () => bridge.secrets.request("INTENT_COMPLIANCE_CHECK")],
+  ];
+  for (const [name, feature, call] of daemonGated) {
+    check(`${name} is refused without ${feature}`, async () => {
+      if (has3(feature)) throw new Skip(`${feature} is approved`);
+      await rejects(call, "forbidden", name);
+    });
+  }
+  const hostGated: [string, Feature, () => Promise<unknown>][] = [
+    ["clipboard.writeText", "clipboardWrite", () => bridge.clipboard.writeText("")],
+    ["clipboard.readText", "clipboardRead", () => bridge.clipboard.readText()],
+    ["os.openExternal", "openExternal", () => bridge.os.openExternal(`${NOWHERE}/`)],
+    ["tray.set", "tray", () => bridge.tray.set(null)],
+    ["fs.pickDirectory (read)", "fsRead", () => bridge.fs.pickDirectory({ access: "read" })],
+    ["fs.pickDirectory (write)", "fsWrite", () => bridge.fs.pickDirectory({ access: "write" })],
+    ["fs.pickFiles", "fsRead", () => bridge.fs.pickFiles()],
+  ];
+  for (const [name, feature, call] of hostGated) {
+    check(`${name} is refused without ${feature}`, async () => {
+      const ok = (LEVEL3_FEATURES as readonly string[]).includes(feature) ? has3(feature) : has(feature);
+      if (ok) throw new Skip(`${feature} is approved`);
+      await rejects(call, "forbidden", name);
+    });
+  }
+  check("on(tray-action) and on(secrets-changed) throw forbidden synchronously without their feature", async () => {
+    let ran = false;
+    if (!has("tray")) {
+      syncThrows(() => bridge.on("tray-action", () => {}), "forbidden", "on(tray-action)");
+      ran = true;
+    }
+    if (!has3("secrets")) {
+      syncThrows(() => bridge.on("secrets-changed", () => {}), "forbidden", "on(secrets-changed)");
+      ran = true;
+    }
+    if (!ran) throw new Skip("tray and secrets are approved");
+  });
+  check("on(tray-action) and on(secrets-changed) return an unsubscribe function with their feature", async () => {
+    let ran = false;
+    for (const [type, ok] of [["tray-action", has("tray")], ["secrets-changed", has3("secrets")]] as const) {
+      if (!ok) continue;
+      const off = bridge.on(type, () => {});
+      assert(typeof off === "function", `${type} unsubscribe`);
+      off();
+      ran = true;
+    }
+    if (!ran) throw new Skip("tray and secrets not approved");
+  });
+
+  // network
+  check("network.fetch refuses a non-http URL with invalid-params", async () => {
+    if (!has3("network")) throw new Skip("network not approved");
+    await rejects(() => bridge.network.fetch({ url: "ftp://compliance-check.invalid/" }), "invalid-params", "ftp URL");
+    await rejects(() => bridge.network.fetch({ url: "https://user:pw@compliance-check.invalid/" }), "invalid-params", "userinfo");
+  });
+  check("network.fetch refuses an origin outside the grant with scope-denied", async () => {
+    if (!has3("network")) throw new Skip("network not approved");
+    const g = await granted();
+    if (g.network?.origins.includes("*")) throw new Skip("every origin is granted");
+    await rejects(() => bridge.network.fetch({ url: `${NOWHERE}/` }), "scope-denied", "origin");
+  });
+  check("network.fetch checks method, headers, body and private networks (any-origin grant)", async () => {
+    if (!has3("network")) throw new Skip("network not approved");
+    const g = await granted();
+    if (!g.network?.origins.includes("*")) throw new Skip('needs a granted "*" origin to probe safely');
+    const methods = g.network.methods as readonly string[];
+    const notGranted = HTTP_METHODS.find((m) => !methods.includes(m) && m !== "GET" && m !== "HEAD");
+    if (notGranted !== undefined) {
+      await rejects(() => bridge.network.fetch({ url: `${NOWHERE}/`, method: notGranted }), "scope-denied", `method ${notGranted}`);
+    }
+    if (methods.includes("GET")) {
+      await rejects(() => bridge.network.fetch({ url: `${NOWHERE}/`, headers: { Host: "x" } }), "invalid-params", "Host header");
+      await rejects(() => bridge.network.fetch({ url: `${NOWHERE}/`, headers: { "Proxy-Authorization": "x" } }), "invalid-params", "Proxy-* header");
+      await rejects(() => bridge.network.fetch({ url: `${NOWHERE}/`, bodyText: "x" }), "invalid-params", "GET with a body");
+      await rejects(() => bridge.network.fetch({ url: `${NOWHERE}/`, timeoutMs: 999 }), "invalid-params", "timeoutMs 999");
+      await rejects(
+        () => bridge.network.fetch({ url: `${NOWHERE}/`, secretHeaders: { Authorization: "Bearer {{INTENT_COMPLIANCE_NOT_GRANTED}}" } }),
+        "secret-not-bound",
+        "secret header with a name that is not granted",
+      );
+      if (g.network.allowPrivateNet !== true) {
+        const data = await rejects(() => bridge.network.fetch({ url: "http://127.0.0.1:9/" }), "private-network-blocked", "loopback");
+        assert(data !== undefined && typeof data.address === "string", "private-network-blocked has data.address");
+        await rejects(() => bridge.network.fetch({ url: "http://[::ffff:10.0.0.1]:9/" }), "private-network-blocked", "IPv4-mapped private");
+      }
+    }
+  });
+
+  // exec
+  check("exec.run refuses a command or shell outside the grant with scope-denied", async () => {
+    if (!has3("exec")) throw new Skip("exec not approved");
+    const g = await granted();
+    let ran = false;
+    if (!g.exec?.commands.includes("*")) {
+      await rejects(() => bridge.exec.run({ command: "intent-compliance-no-such-command" }), "scope-denied", "command");
+      ran = true;
+    }
+    if (g.exec?.allowShell !== true) {
+      await rejects(() => bridge.exec.run({ command: "exit 0", shell: true }), "scope-denied", "shell");
+      ran = true;
+    }
+    if (!ran) throw new Skip("every command and the shell are granted");
+  });
+
+  // fs
+  check("fs calls refuse a relative path with invalid-params", async () => {
+    if (!has3("fsRead")) throw new Skip("fsRead not approved");
+    await rejects(() => bridge.fs.stat("relative/path"), "invalid-params", "relative stat");
+    await rejects(() => bridge.fs.stat("/a b"), "invalid-params", "NUL");
+  });
+  check("fs calls refuse a path outside every root with path-outside-root", async () => {
+    const g = await granted();
+    const roots = [...(g.fs?.read ?? []), ...(g.fs?.write ?? [])];
+    if (roots.includes("/")) throw new Skip("/ is a granted root");
+    let ran = false;
+    if (has3("fsRead")) {
+      const data = await rejects(() => bridge.fs.stat("/__intent_compliance_outside__/x"), "path-outside-root", "stat");
+      assert(data !== undefined && data.reason === "outside-root" && typeof data.path === "string", `data ${JSON.stringify(data)}`);
+      ran = true;
+    }
+    if (has3("fsWrite")) {
+      await rejects(() => bridge.fs.delete("/__intent_compliance_outside__/x"), "path-outside-root", "delete");
+      ran = true;
+    }
+    if (!ran) throw new Skip("fsRead and fsWrite not approved");
+  });
+  check("fs round trip in the scratch directory", async () => {
+    if (!has3("fsRead") || !has3("fsWrite")) throw new Skip("needs fsRead and fsWrite");
+    if (opts.fsScratchDir === undefined) throw new Skip("fsScratchDir is not set");
+    const dir = `${opts.fsScratchDir.replace(/\/+$/, "")}/__intent-compliance-${Date.now()}`;
+    eq(await bridge.fs.mkdir(dir), { created: true }, "mkdir");
+    try {
+      eq(await bridge.fs.mkdir(dir), { created: false }, "mkdir again");
+      const file = `${dir}/a.txt`;
+      eq(await bridge.fs.write(file, textToBase64("héllo"), { mode: "create" }), { sizeBytes: 6 }, "write create");
+      await rejects(() => bridge.fs.write(file, textToBase64("x"), { mode: "create" }), "file-exists", "create on an existing file");
+      eq(await bridge.fs.write(file, textToBase64("!"), { mode: "append" }), { sizeBytes: 7 }, "append");
+      const r = await bridge.fs.read(file);
+      eq(base64ToText(r.contentBase64), "héllo!", "read");
+      eq([r.sizeBytes, r.offset, r.bytesRead, r.eof], [7, 0, 7, true], "read fields");
+      const part = await bridge.fs.read(file, { offset: 1, length: 2 });
+      eq([part.offset, part.bytesRead, part.eof], [1, 2, false], "partial read");
+      const st = await bridge.fs.stat(file);
+      eq([st.type, st.sizeBytes], ["file", 7], "stat");
+      assert(!Number.isNaN(Date.parse(st.modifiedAt)), "modifiedAt");
+      await bridge.fs.write(`${dir}/.hidden`, textToBase64(""));
+      await bridge.fs.write(`${dir}/b/c.txt`, textToBase64("c"), { createParents: true });
+      const l = await bridge.fs.list(dir);
+      eq(l.entries.map((e) => e.name), [".hidden", "a.txt", "b"], "list");
+      eq((await bridge.fs.list(dir, { includeHidden: false })).entries.map((e) => e.name), ["a.txt", "b"], "list without hidden");
+      const p1 = await bridge.fs.list(dir, { limit: 2 });
+      assert(p1.nextCursor !== null, "nextCursor");
+      eq((await bridge.fs.list(dir, { limit: 2, cursor: p1.nextCursor })).entries.map((e) => e.name), ["b"], "page 2");
+      await rejects(() => bridge.fs.read(`${dir}/missing`), "file-not-found", "missing file");
+      await rejects(() => bridge.fs.read(dir), "invalid-params", "read a directory");
+      await rejects(() => bridge.fs.delete(`${dir}/b`), "invalid-params", "non-empty directory without recursive");
+      eq(await bridge.fs.delete(`${dir}/missing`), { deleted: false }, "delete missing");
+    } finally {
+      await bridge.fs.delete(dir, { recursive: true });
+    }
+  });
+
+  // secrets
+  check("secrets.list has the AppSecretInfo shape and never a value", async () => {
+    if (!has3("secrets")) throw new Skip("secrets not approved");
+    const r = await bridge.secrets.list();
+    eq(Object.keys(r), ["secrets"], "keys");
+    const g = await granted();
+    eq(r.secrets.map((x) => x.name).sort(), [...(g.secrets?.names ?? [])].sort(), "names");
+    for (const x of r.secrets) {
+      eq(Object.keys(x).sort(), ["commands", "name", "origins", "persisted", "provided"], "row keys");
+      assert(typeof x.provided === "boolean" && typeof x.persisted === "boolean", "provided and persisted are booleans");
+      assert(!x.persisted || x.provided, `${x.name}: persisted without a value`);
+      assert(Array.isArray(x.origins) && Array.isArray(x.commands), "row types");
+    }
+  });
+  check("secrets.request of a name that is not granted is secret-not-bound", async () => {
+    if (!has3("secrets")) throw new Skip("secrets not approved");
+    const data = await rejects(() => bridge.secrets.request("INTENT_COMPLIANCE_NOT_GRANTED"), "secret-not-bound", "request");
+    eq(data?.name, "INTENT_COMPLIANCE_NOT_GRANTED", "data.name");
+  });
+
+  // clipboard
+  check("clipboard.writeText refuses more than 1 MiB and round-trips text", async () => {
+    if (!has("clipboardWrite")) throw new Skip("clipboardWrite not approved");
+    if (!opts.clipboard) throw new Skip("clipboard is off");
+    await rejects(() => bridge.clipboard.writeText("x".repeat(LIMITS.clipboard.maxTextBytes + 1)), "invalid-params", "1 MiB + 1");
+    eq(await bridge.clipboard.writeText("Intent compliance ✓"), undefined, "writeText");
+    if (has3("clipboardRead")) eq(await bridge.clipboard.readText(), "Intent compliance ✓", "readText");
+  });
+
+  // openExternal
+  check("os.openExternal refuses schemes outside the grant with scope-denied", async () => {
+    if (!has("openExternal")) throw new Skip("openExternal not approved");
+    const g = await granted();
+    const schemes: string[] = g.openExternal?.schemes ?? ["https"];
+    await rejects(() => bridge.os.openExternal("javascript:void(0)"), "scope-denied", "javascript:");
+    await rejects(() => bridge.os.openExternal("file:///etc/hosts"), "scope-denied", "file:");
+    await rejects(() => bridge.os.openExternal("http://compliance-check.invalid/"), "scope-denied", "http:");
+    if (!schemes.includes("mailto")) {
+      await rejects(() => bridge.os.openExternal("mailto:nobody@compliance-check.invalid"), "scope-denied", "mailto:");
+    }
+  });
+
+  // tray
+  check("tray.set refuses a bad spec with invalid-params", async () => {
+    if (!has("tray")) throw new Skip("tray not approved");
+    await rejects(() => bridge.tray.set({}), "invalid-params", "no icon or title");
+    await rejects(() => bridge.tray.set({ title: "x".repeat(33) }), "invalid-params", "33-char title");
+    await rejects(() => bridge.tray.set({ title: "t", tooltip: "x".repeat(129) }), "invalid-params", "129-char tooltip");
+    const menu = Array.from({ length: 33 }, (_, i) => ({ id: `i${i}`, label: `Item ${i}` }));
+    await rejects(() => bridge.tray.set({ title: "t", menu }), "invalid-params", "33 menu items");
+    await rejects(
+      () => bridge.tray.set({ title: "t", menu: [{ id: "a", label: "A" }, { id: "a", label: "B" }] }),
+      "invalid-params",
+      "duplicate ids",
+    );
+    eq(await bridge.tray.set(null), undefined, "remove");
+  });
+  check("tray.set shows and removes an item", async () => {
+    if (!has("tray")) throw new Skip("tray not approved");
+    if (!opts.showTray) throw new Skip("showTray is off");
+    eq(await bridge.tray.set({ title: "Intent check", tooltip: "Compliance", menu: [{ id: "one", label: "One" }] }), undefined, "set");
+    eq(await bridge.tray.set(null), undefined, "remove");
+  });
 }
 
 async function cleanup(bridge: IntentBridge, pfx: string): Promise<void> {

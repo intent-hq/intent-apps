@@ -20,7 +20,10 @@ export function templatesDir(): string {
 /** Copy a template to `dest` (which must be missing or empty) and set its id and name. */
 export async function initApp(dest: string, opts: InitOptions): Promise<void> {
   if (!APP_ID_RE.test(opts.id)) throw new Error(`bad app id "${opts.id}": use 3–64 of a-z, 0-9 and -`);
-  const src = join(templatesDir(), opts.template ?? "quick-call");
+  const template = opts.template ?? "quick-call";
+  const templates = await readdir(templatesDir());
+  if (!templates.includes(template)) throw new Error(`unknown template "${template}": use ${templates.join(", ")}`);
+  const src = join(templatesDir(), template);
   await mkdir(dest, { recursive: true });
   if ((await readdir(dest)).length > 0) throw new Error(`${dest} is not empty`);
   await cp(src, dest, { recursive: true });

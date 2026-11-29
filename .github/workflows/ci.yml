@@ -33,5 +33,7 @@ jobs:
         run: node --test "test/**/*.test.mjs"
       - name: Hash vectors (independent Python check)
         run: python3 scripts/verify_vectors.py
-      - name: Template validates like app.install
-        run: node dist/node/cli.js validate templates/quick-call
+      - name: Templates validate like app.install
+        run: |
+          node dist/node/cli.js validate templates/quick-call
+          node dist/node/cli.js validate templates/repo-glance

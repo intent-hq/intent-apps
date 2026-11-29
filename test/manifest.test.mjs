@@ -16,10 +16,12 @@ for (const c of cases) {
     const opts = {};
     if (c.files) opts.files = c.files;
     if (c.install !== undefined) opts.install = c.install;
+    if (c.privileged !== undefined) opts.privileged = c.privileged;
     const r = validateManifest(input, opts);
     if (c.valid) {
       assert.equal(r.ok, true, JSON.stringify(r.error));
       if (c.normalized) assert.deepEqual(r.manifest, c.normalized);
+      if (c.normalizedScopes) assert.deepEqual(r.manifest.permissions.scopes, c.normalizedScopes);
     } else {
       assert.equal(r.ok, false, "expected a refusal");
       assert.equal(r.error.code, c.code);

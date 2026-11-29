@@ -22,6 +22,15 @@ test("validate: template passes, a missing manifest fails with the daemon error 
   assert.equal(JSON.parse(bad.stdout).error.code, "path-not-found");
 });
 
+test("validate: the level 3 template has the scoped tier; --no-privileged refuses it", () => {
+  const dir = join(ROOT, "templates/repo-glance");
+  const out = JSON.parse(execFileSync(process.execPath, [CLI, "validate", dir], { encoding: "utf8" }));
+  assert.deepEqual([out.manifest.permissions.level, out.risk], [3, { tier: "scoped", flags: [] }]);
+  const old = spawnSync(process.execPath, [CLI, "validate", dir, "--no-privileged"], { encoding: "utf8" });
+  assert.equal(old.status, 1);
+  assert.deepEqual(JSON.parse(old.stdout).error.field, "/permissions/features/0");
+});
+
 test("hash: equals loadBundle", async () => {
   const out = execFileSync(process.execPath, [CLI, "hash", TEMPLATE], { encoding: "utf8" }).trim();
   assert.equal(out, (await loadBundle(TEMPLATE)).bundleHash);
@@ -34,6 +43,12 @@ test("init: copies the template with a new id and name", async () => {
   assert.deepEqual([b.manifest.id, b.manifest.name, b.manifest.version], ["my-app", "My App", "0.1.0"]);
   const bad = spawnSync(process.execPath, [CLI, "init", dir, "--id", "My App", "--name", "x"], { encoding: "utf8" });
   assert.equal(bad.status, 1);
+  const l3 = join(mkdtempSync(join(tmpdir(), "intent-apps-init-")), "repo");
+  execFileSync(process.execPath, [CLI, "init", l3, "--id", "my-repo", "--name", "My Repo", "--template", "repo-glance"]);
+  assert.equal((await loadBundle(l3)).manifest.permissions.level, 3);
+  const unknown = spawnSync(process.execPath, [CLI, "init", join(l3, "x"), "--id", "abc", "--name", "x", "--template", "../schema"], { encoding: "utf8" });
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /unknown template/);
 });
 
 test("serve: app CSP, content types, entry at /, only bundle files", async () => {

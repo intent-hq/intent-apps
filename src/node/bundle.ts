@@ -157,7 +157,10 @@ export async function hashBundleDir(root: string): Promise<string> {
  * limits, validate the manifest against the bundle's files and hash it.
  * Throws `BundleError` with the daemon's error data.
  */
-export async function loadBundle(root: string, opts: { install?: boolean } = {}): Promise<LoadedBundle> {
+export async function loadBundle(
+  root: string,
+  opts: { install?: boolean; privileged?: boolean } = {},
+): Promise<LoadedBundle> {
   const scanned = await scanBundle(root);
   const manifestEntry = scanned.files.find((f) => f.path === MANIFEST_FILE);
   if (manifestEntry === undefined) {
@@ -167,7 +170,11 @@ export async function loadBundle(root: string, opts: { install?: boolean } = {})
     throw new BundleError({ code: "invalid-manifest", detail: "larger than 64 KiB", field: "" });
   }
   const raw = new Uint8Array(await readFile(manifestEntry.absPath));
-  const res = validateManifest(raw, { files: scanned.files.map((f) => f.path), install: opts.install ?? true });
+  const res = validateManifest(raw, {
+    files: scanned.files.map((f) => f.path),
+    install: opts.install ?? true,
+    privileged: opts.privileged ?? true,
+  });
   if (!res.ok) throw new BundleError(res.error);
   let signature: SignatureFile | null = null;
   if (scanned.signatureFile !== null) {

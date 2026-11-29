@@ -1,5 +1,5 @@
 {
-  "description": "intent-app.json validation vectors (protocol §5.60). `manifest` is the parsed document (or `manifestText` the raw text). `files`, when present, is the bundle's file list for the icon and entry checks. `install` (default true) applies the M1 install rule (level 3 is level-unavailable). `valid` and, for invalid cases, `code` and `field` (a JSON pointer) are the expected app.install result. `schemaValid` is what schema/intent-app.schema.json says; it differs from `valid` only for rules the schema cannot express (see `note`). `normalized`, when present, is the manifest with defaults applied, as in the App shape.",
+  "description": "intent-app.json validation vectors (protocol §5.60, M3 included). `manifest` is the parsed document (or `manifestText` the raw text). `files`, when present, is the bundle's file list for the icon and entry checks. `privileged` (default true) says whether the daemon advertises intentAppsPrivileged: 1; with false, the M3 features and permissions.scopes are invalid-manifest and a level 3 manifest is level-unavailable at install. `install` (default true) applies that install rule; it matters only with `privileged: false`. `valid` and, for invalid cases, `code` and `field` (a JSON pointer) are the expected app.install result. `schemaValid` is what schema/intent-app.schema.json says; it differs from `valid` only for rules the schema cannot express (see `note`). `normalized`, when present, is the manifest with defaults applied, as in the App shape; `normalizedScopes` is only its permissions.scopes.",
   "cases": [
     {
       "name": "minimal-level-2",
@@ -31,7 +31,8 @@
           "features": [
             "models",
             "notifications"
-          ]
+          ],
+          "scopes": {}
         },
         "window": {
           "width": 960,
@@ -87,6 +88,12 @@
           "alwaysOnTop": true
         }
       },
+      "files": [
+        "intent-app.json",
+        "index.html",
+        "icon.png",
+        "pages/other.html"
+      ],
       "valid": true,
       "schemaValid": true,
       "normalized": {
@@ -104,7 +111,8 @@
             "notifications",
             "globalShortcuts",
             "alwaysOnTop"
-          ]
+          ],
+          "scopes": {}
         },
         "window": {
           "width": 400,
@@ -116,13 +124,7 @@
         },
         "publisher": null,
         "updateUrl": null
-      },
-      "files": [
-        "intent-app.json",
-        "index.html",
-        "icon.png",
-        "pages/other.html"
-      ]
+      }
     },
     {
       "name": "semver-prerelease-build",
@@ -250,10 +252,10 @@
           "level": 3
         }
       },
+      "install": false,
       "valid": true,
       "schemaValid": true,
-      "install": false,
-      "note": "Structurally valid; app.install refuses it (next case)."
+      "note": "Valid on a daemon with intentAppsPrivileged (the default of these vectors)."
     },
     {
       "name": "level-3-at-install",
@@ -266,18 +268,20 @@
           "level": 3
         }
       },
+      "privileged": false,
       "valid": false,
       "code": "level-unavailable",
       "field": null,
-      "schemaValid": true
+      "schemaValid": true,
+      "note": "A daemon without intentAppsPrivileged refuses level 3 at install."
     },
     {
       "name": "not-json",
+      "manifestText": "{ not json",
       "valid": false,
       "code": "invalid-manifest",
       "field": "",
-      "schemaValid": false,
-      "manifestText": "{ not json"
+      "schemaValid": false
     },
     {
       "name": "not-an-object",
@@ -766,16 +770,16 @@
         },
         "icon": "missing.png"
       },
-      "valid": false,
-      "code": "invalid-manifest",
-      "field": "/icon",
-      "schemaValid": true,
       "files": [
         "intent-app.json",
         "index.html",
         "icon.png",
         "pages/other.html"
-      ]
+      ],
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/icon",
+      "schemaValid": true
     },
     {
       "name": "entry-not-html",
@@ -814,16 +818,16 @@
         },
         "entry": "nope.html"
       },
-      "valid": false,
-      "code": "invalid-manifest",
-      "field": "/entry",
-      "schemaValid": true,
       "files": [
         "intent-app.json",
         "index.html",
         "icon.png",
         "pages/other.html"
-      ]
+      ],
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/entry",
+      "schemaValid": true
     },
     {
       "name": "default-entry-missing",
@@ -840,14 +844,14 @@
           ]
         }
       },
-      "valid": false,
-      "code": "invalid-manifest",
-      "field": "/entry",
-      "schemaValid": true,
       "files": [
         "intent-app.json",
         "main.html"
       ],
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/entry",
+      "schemaValid": true,
       "note": "No entry key: index.html must exist."
     },
     {
@@ -1180,7 +1184,8 @@
           "features": [
             "models",
             "notifications"
-          ]
+          ],
+          "scopes": {}
         },
         "window": {
           "width": 960,
@@ -1231,7 +1236,8 @@
           "features": [
             "models",
             "notifications"
-          ]
+          ],
+          "scopes": {}
         },
         "window": {
           "width": 960,
@@ -1785,10 +1791,10 @@
         "updateUrl": "https:///path"
       },
       "valid": false,
-      "schemaValid": false,
-      "note": "The WHATWG parser would repair https:///path to host \"path\"; the contract refuses a / right after https://.",
       "code": "invalid-manifest",
-      "field": "/updateUrl"
+      "field": "/updateUrl",
+      "schemaValid": false,
+      "note": "The WHATWG parser would repair https:///path to host \"path\"; the contract refuses a / right after https://."
     },
     {
       "name": "name-ideographic-space-blank",
@@ -1934,6 +1940,2538 @@
       "valid": false,
       "code": "invalid-manifest",
       "field": "/publisher/url",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-level-3-no-features",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": []
+        }
+      },
+      "valid": true,
+      "schemaValid": true,
+      "normalizedScopes": {}
+    },
+    {
+      "name": "m3-level-3-every-feature",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "notifications",
+            "models",
+            "globalShortcuts",
+            "alwaysOnTop",
+            "clipboardWrite",
+            "openExternal",
+            "tray",
+            "network",
+            "exec",
+            "fsRead",
+            "fsWrite",
+            "clipboardRead",
+            "secrets"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com",
+                "https://*.example.com"
+              ],
+              "methods": [
+                "GET",
+                "POST"
+              ]
+            },
+            "exec": {
+              "commands": [
+                "git",
+                "/usr/local/bin/ffmpeg"
+              ],
+              "cwdMode": "approved-dirs"
+            },
+            "fs": {
+              "read": [
+                "~/Documents/Notes",
+                "$USER_PICK"
+              ],
+              "write": [
+                "$USER_PICK"
+              ]
+            },
+            "secrets": {
+              "names": [
+                "GITHUB_TOKEN",
+                "OTHER_KEY"
+              ],
+              "bindings": {
+                "GITHUB_TOKEN": {
+                  "origins": [
+                    "https://api.github.com"
+                  ],
+                  "commands": [
+                    "git",
+                    "$SHELL"
+                  ]
+                }
+              }
+            },
+            "openExternal": {
+              "schemes": [
+                "https",
+                "mailto"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true,
+      "normalizedScopes": {
+        "network": {
+          "origins": [
+            "https://api.github.com",
+            "https://*.example.com"
+          ],
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "allowPrivateNet": false
+        },
+        "exec": {
+          "commands": [
+            "git",
+            "/usr/local/bin/ffmpeg"
+          ],
+          "allowShell": false,
+          "cwdMode": "approved-dirs"
+        },
+        "fs": {
+          "read": [
+            "~/Documents/Notes",
+            "$USER_PICK"
+          ],
+          "write": [
+            "$USER_PICK"
+          ]
+        },
+        "secrets": {
+          "names": [
+            "GITHUB_TOKEN",
+            "OTHER_KEY"
+          ],
+          "bindings": {
+            "GITHUB_TOKEN": {
+              "origins": [
+                "https://api.github.com"
+              ],
+              "commands": [
+                "git",
+                "$SHELL"
+              ]
+            }
+          }
+        },
+        "openExternal": {
+          "schemes": [
+            "https",
+            "mailto"
+          ]
+        }
+      }
+    },
+    {
+      "name": "m3-network-defaults",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true,
+      "normalizedScopes": {
+        "network": {
+          "origins": [
+            "https://api.github.com"
+          ],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "allowPrivateNet": false
+        }
+      }
+    },
+    {
+      "name": "m3-exec-defaults",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "git"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true,
+      "normalizedScopes": {
+        "exec": {
+          "commands": [
+            "git"
+          ],
+          "allowShell": false,
+          "cwdMode": "temp"
+        }
+      }
+    },
+    {
+      "name": "m3-secrets-binding-defaults",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network",
+            "secrets"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ]
+            },
+            "secrets": {
+              "names": [
+                "TOKEN"
+              ],
+              "bindings": {
+                "TOKEN": {}
+              }
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true,
+      "normalizedScopes": {
+        "network": {
+          "origins": [
+            "https://api.github.com"
+          ],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "allowPrivateNet": false
+        },
+        "secrets": {
+          "names": [
+            "TOKEN"
+          ],
+          "bindings": {
+            "TOKEN": {
+              "origins": [],
+              "commands": []
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "m3-level-2-m3-features",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "clipboardWrite",
+            "openExternal",
+            "tray"
+          ]
+        }
+      },
+      "valid": true,
+      "schemaValid": true,
+      "normalizedScopes": {}
+    },
+    {
+      "name": "m3-level-2-open-external-scope",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "openExternal"
+          ],
+          "scopes": {
+            "openExternal": {
+              "schemes": [
+                "mailto"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true,
+      "normalizedScopes": {
+        "openExternal": {
+          "schemes": [
+            "mailto"
+          ]
+        }
+      }
+    },
+    {
+      "name": "m3-level-1-empty-scopes",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 1,
+          "features": [],
+          "scopes": {}
+        }
+      },
+      "valid": true,
+      "schemaValid": true,
+      "normalizedScopes": {}
+    },
+    {
+      "name": "m3-network-any-origin",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "*"
+              ],
+              "allowPrivateNet": true,
+              "methods": [
+                "GET",
+                "HEAD",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE",
+                "OPTIONS"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "m3-network-ip-literals",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "http://127.0.0.1:8080",
+                "https://[::1]",
+                "http://localhost:3000"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "m3-network-wildcard-two-label-suffix",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://*.co.uk"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "m3-exec-paths",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "/usr/local/bin/ffmpeg",
+                "C:\\Tools\\tool.exe",
+                "node-22.1",
+                "g++"
+              ],
+              "allowShell": true,
+              "cwdMode": "any"
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "m3-exec-any-command",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "*"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "m3-fs-home-and-picks",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead",
+            "fsWrite"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "~/",
+                "/",
+                "$USER_PICK"
+              ],
+              "write": [
+                "~/Documents",
+                "C:\\Users\\me\\Notes"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "m3-privileged-off-level-2",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "models"
+          ]
+        }
+      },
+      "privileged": false,
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "m3-level-3-privileged-off-m3-feature",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ]
+            }
+          }
+        }
+      },
+      "privileged": false,
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/features/0",
+      "schemaValid": true,
+      "note": "Without intentAppsPrivileged an M3 feature is invalid-manifest; it is checked before the level 3 install rule. The schema describes the M3 manifest, so it accepts it."
+    },
+    {
+      "name": "m3-feature-privileged-off",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "tray"
+          ]
+        }
+      },
+      "privileged": false,
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/features/0",
+      "schemaValid": true,
+      "note": "The schema describes the M3 manifest, so it accepts it."
+    },
+    {
+      "name": "m3-scopes-privileged-off",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [],
+          "scopes": {}
+        }
+      },
+      "privileged": false,
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes",
+      "schemaValid": true,
+      "note": "Without intentAppsPrivileged, permissions.scopes is an unknown key."
+    },
+    {
+      "name": "m3-level-2-level-3-feature",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "network"
+          ]
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/features/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-level-2-clipboard-read",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "clipboardWrite",
+            "clipboardRead"
+          ]
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/features/1",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-reserved-feature-mcp",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "mcp"
+          ]
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/features/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-reserved-feature-agent-tasks",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "agentTasks"
+          ]
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/features/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-feature-without-scope",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ]
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-secrets-feature-without-scope",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "secrets"
+          ],
+          "scopes": {}
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-read-feature-without-list",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {}
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-write-list-without-feature",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "~/"
+              ],
+              "write": [
+                "~/x"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/write",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-scope-without-feature",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [],
+          "scopes": {
+            "fs": {}
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-scope-without-feature",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "git"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-level-2-network-scope",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-level-1-open-external-scope",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 1,
+          "features": [],
+          "scopes": {
+            "openExternal": {
+              "schemes": [
+                "https"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/openExternal",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-scopes-not-object",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [],
+          "scopes": []
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-scopes-unknown-key",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [],
+          "scopes": {
+            "mcp": {}
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/mcp",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origins-missing",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {}
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origins-empty",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": []
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-65-origins",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://h0.example.com",
+                "https://h1.example.com",
+                "https://h2.example.com",
+                "https://h3.example.com",
+                "https://h4.example.com",
+                "https://h5.example.com",
+                "https://h6.example.com",
+                "https://h7.example.com",
+                "https://h8.example.com",
+                "https://h9.example.com",
+                "https://h10.example.com",
+                "https://h11.example.com",
+                "https://h12.example.com",
+                "https://h13.example.com",
+                "https://h14.example.com",
+                "https://h15.example.com",
+                "https://h16.example.com",
+                "https://h17.example.com",
+                "https://h18.example.com",
+                "https://h19.example.com",
+                "https://h20.example.com",
+                "https://h21.example.com",
+                "https://h22.example.com",
+                "https://h23.example.com",
+                "https://h24.example.com",
+                "https://h25.example.com",
+                "https://h26.example.com",
+                "https://h27.example.com",
+                "https://h28.example.com",
+                "https://h29.example.com",
+                "https://h30.example.com",
+                "https://h31.example.com",
+                "https://h32.example.com",
+                "https://h33.example.com",
+                "https://h34.example.com",
+                "https://h35.example.com",
+                "https://h36.example.com",
+                "https://h37.example.com",
+                "https://h38.example.com",
+                "https://h39.example.com",
+                "https://h40.example.com",
+                "https://h41.example.com",
+                "https://h42.example.com",
+                "https://h43.example.com",
+                "https://h44.example.com",
+                "https://h45.example.com",
+                "https://h46.example.com",
+                "https://h47.example.com",
+                "https://h48.example.com",
+                "https://h49.example.com",
+                "https://h50.example.com",
+                "https://h51.example.com",
+                "https://h52.example.com",
+                "https://h53.example.com",
+                "https://h54.example.com",
+                "https://h55.example.com",
+                "https://h56.example.com",
+                "https://h57.example.com",
+                "https://h58.example.com",
+                "https://h59.example.com",
+                "https://h60.example.com",
+                "https://h61.example.com",
+                "https://h62.example.com",
+                "https://h63.example.com",
+                "https://h64.example.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-trailing-slash",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://a.com/"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-default-port",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://a.com:443"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": true,
+      "note": "The schema cannot see a default port; validateManifest compares with the WHATWG origin form."
+    },
+    {
+      "name": "m3-network-origin-http-default-port",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "http://a.com:80"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": true,
+      "note": "The schema cannot see a default port."
+    },
+    {
+      "name": "m3-network-origin-port-leading-zero",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://a.com:08080"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-uppercase",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://API.github.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-userinfo",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://user@a.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-ftp",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "ftp://a.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-query",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://a.com?x=1"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-one-label-wildcard",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://*.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-inner-wildcard",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://a.*.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-bare-wildcard-host",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://*"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-idn-u-label",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://bücher.de"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-trailing-dot",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://a.com."
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-ipv6-not-canonical",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://[0:0:0:0:0:0:0:1]"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": true,
+      "note": "The schema accepts any bracketed IPv6 text; validateManifest requires the WHATWG serialization ([::1])."
+    },
+    {
+      "name": "m3-network-origin-wildcard-ip",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://*.10.0.0.1"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/0",
+      "schemaValid": true,
+      "note": "The schema cannot tell an IPv4 address from host labels."
+    },
+    {
+      "name": "m3-network-star-not-alone",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://a.com",
+                "*"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/1",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-origin-duplicate",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://a.com",
+                "https://a.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/origins/1",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-method-unknown",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ],
+              "methods": [
+                "TRACE"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/methods/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-method-lowercase",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ],
+              "methods": [
+                "get"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/methods/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-methods-empty",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ],
+              "methods": []
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/methods",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-allow-private-net-string",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ],
+              "allowPrivateNet": "yes"
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/allowPrivateNet",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-network-unknown-key",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network"
+          ],
+          "scopes": {
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ],
+              "proxy": "x"
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/network/proxy",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-exec-commands-missing",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "allowShell": true
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec/commands",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-exec-commands-empty",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": []
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec/commands",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-exec-command-dotdot",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                ".."
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec/commands/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-exec-command-relative-path",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "bin/git"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec/commands/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-exec-command-space",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "my tool"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec/commands/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-exec-command-256-chars",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec/commands/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-exec-star-not-alone",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "git",
+                "*"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec/commands/1",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-exec-cwd-mode-bad",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "git"
+              ],
+              "cwdMode": "home"
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec/cwdMode",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-exec-allow-shell-string",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec"
+          ],
+          "scopes": {
+            "exec": {
+              "commands": [
+                "git"
+              ],
+              "allowShell": "true"
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/exec/allowShell",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-entry-relative",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "Documents"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-entry-dotdot",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "~/a/../b"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-entry-tilde-user",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "~bob/x"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-entry-tilde-alone",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "~"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-entry-nul",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "/a\u0000b"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-user-pick-twice",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "$USER_PICK",
+                "$USER_PICK"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read/1",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-read-empty",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": []
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-33-entries",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "/data/0",
+                "/data/1",
+                "/data/2",
+                "/data/3",
+                "/data/4",
+                "/data/5",
+                "/data/6",
+                "/data/7",
+                "/data/8",
+                "/data/9",
+                "/data/10",
+                "/data/11",
+                "/data/12",
+                "/data/13",
+                "/data/14",
+                "/data/15",
+                "/data/16",
+                "/data/17",
+                "/data/18",
+                "/data/19",
+                "/data/20",
+                "/data/21",
+                "/data/22",
+                "/data/23",
+                "/data/24",
+                "/data/25",
+                "/data/26",
+                "/data/27",
+                "/data/28",
+                "/data/29",
+                "/data/30",
+                "/data/31",
+                "/data/32"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-fs-entry-4097-bytes",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "fsRead"
+          ],
+          "scopes": {
+            "fs": {
+              "read": [
+                "/éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/fs/read/0",
+      "schemaValid": true,
+      "note": "4097 UTF-8 bytes but 2049 chars: the schema counts chars."
+    },
+    {
+      "name": "m3-secrets-names-missing",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {}
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/names",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-secrets-name-lowercase",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {
+              "names": [
+                "github_token"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/names/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-secrets-name-leading-digit",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {
+              "names": [
+                "1TOKEN"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/names/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-secrets-name-65-chars",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {
+              "names": [
+                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/names/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-secrets-17-names",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {
+              "names": [
+                "K0",
+                "K1",
+                "K2",
+                "K3",
+                "K4",
+                "K5",
+                "K6",
+                "K7",
+                "K8",
+                "K9",
+                "K10",
+                "K11",
+                "K12",
+                "K13",
+                "K14",
+                "K15",
+                "K16"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/names",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-secrets-binding-unknown-name",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {
+              "names": [
+                "A"
+              ],
+              "bindings": {
+                "B": {}
+              }
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/bindings/B",
+      "schemaValid": true,
+      "note": "The schema cannot check that a binding key is in names."
+    },
+    {
+      "name": "m3-secrets-binding-origin-not-granted",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "network",
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {
+              "names": [
+                "A"
+              ],
+              "bindings": {
+                "A": {
+                  "origins": [
+                    "https://other.com"
+                  ]
+                }
+              }
+            },
+            "network": {
+              "origins": [
+                "https://api.github.com"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/bindings/A/origins/0",
+      "schemaValid": true,
+      "note": "The schema cannot check binding membership."
+    },
+    {
+      "name": "m3-secrets-binding-origin-without-network",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {
+              "names": [
+                "A"
+              ],
+              "bindings": {
+                "A": {
+                  "origins": [
+                    "https://api.github.com"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/bindings/A/origins/0",
+      "schemaValid": true,
+      "note": "The schema cannot check binding membership."
+    },
+    {
+      "name": "m3-secrets-binding-command-not-granted",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "exec",
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {
+              "names": [
+                "A"
+              ],
+              "bindings": {
+                "A": {
+                  "commands": [
+                    "curl"
+                  ]
+                }
+              }
+            },
+            "exec": {
+              "commands": [
+                "git"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/bindings/A/commands/0",
+      "schemaValid": true,
+      "note": "The schema cannot check binding membership."
+    },
+    {
+      "name": "m3-secrets-binding-unknown-key",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 3,
+          "features": [
+            "secrets"
+          ],
+          "scopes": {
+            "secrets": {
+              "names": [
+                "A"
+              ],
+              "bindings": {
+                "A": {
+                  "env": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/secrets/bindings/A/env",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-open-external-scheme-file",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "openExternal"
+          ],
+          "scopes": {
+            "openExternal": {
+              "schemes": [
+                "file"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/openExternal/schemes/0",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-open-external-scheme-http",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "openExternal"
+          ],
+          "scopes": {
+            "openExternal": {
+              "schemes": [
+                "https",
+                "http"
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/openExternal/schemes/1",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-open-external-schemes-empty",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "openExternal"
+          ],
+          "scopes": {
+            "openExternal": {
+              "schemes": []
+            }
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/openExternal/schemes",
+      "schemaValid": false
+    },
+    {
+      "name": "m3-open-external-schemes-missing",
+      "manifest": {
+        "manifestVersion": 1,
+        "id": "repo-tools",
+        "name": "Repo Tools",
+        "version": "1.0.0",
+        "permissions": {
+          "level": 2,
+          "features": [
+            "openExternal"
+          ],
+          "scopes": {
+            "openExternal": {}
+          }
+        }
+      },
+      "valid": false,
+      "code": "invalid-manifest",
+      "field": "/permissions/scopes/openExternal/schemes",
       "schemaValid": false
     }
   ]

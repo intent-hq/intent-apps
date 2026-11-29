@@ -1,11 +1,15 @@
 import { bundlePathProblem, charCount, CONTROL_RE, PRINTABLE_ASCII_RE, trimWhiteSpace, utf8Length } from "./paths.js";
+import { checkKeys, Invalid, isObject, normalizeScopes, pointer } from "./scopes.js";
 import {
   FEATURES,
+  LEVEL3_FEATURES,
   LIMITS,
+  PRIVILEGED_FEATURES,
   MANIFEST_VERSION,
   type Feature,
   type Level,
   type NormalizedManifest,
+  type NormalizedScopes,
   type WindowSpec,
 } from "./types.js";
 
@@ -37,7 +41,7 @@ const TOP_KEYS = new Set([
   "publisher",
   "updateUrl",
 ]);
-const PERMISSION_KEYS = new Set(["level", "features"]);
+const PERMISSION_KEYS = new Set(["level", "features", "scopes"]);
 const WINDOW_KEYS = new Set(["width", "height", "minWidth", "minHeight", "resizable", "alwaysOnTop"]);
 const PUBLISHER_KEYS = new Set(["name", "url", "keyId"]);
 
@@ -87,34 +91,18 @@ export interface ValidateManifestOptions {
    */
   files?: Iterable<string>;
   /**
-   * Also apply the install rule of Milestone 1: a level 3 manifest is
-   * `level-unavailable`. Default true.
+   * Validate for a daemon that advertises `intentAppsPrivileged: 1` (M3).
+   * Default true. When false, the M3 features and `permissions.scopes` are
+   * `invalid-manifest`, and (with `install`) a level 3 manifest is
+   * `level-unavailable`.
+   */
+  privileged?: boolean;
+  /**
+   * Apply the install rule of a daemon without `intentAppsPrivileged`: a
+   * level 3 manifest is `level-unavailable`. It has an effect only with
+   * `privileged: false`. Default true.
    */
   install?: boolean;
-}
-
-class Invalid extends Error {
-  constructor(
-    readonly field: string,
-    readonly detail: string,
-  ) {
-    super(detail);
-  }
-}
-
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-
-function pointer(...parts: (string | number)[]): string {
-  return parts.map((p) => "/" + String(p).replace(/~/g, "~0").replace(/\//g, "~1")).join("");
-}
-
-function checkKeys(obj: Record<string, unknown>, allowed: Set<string>, base: string[]): void {
-  for (const k of Object.keys(obj)) {
-    if (!allowed.has(k)) throw new Invalid(pointer(...base, k), `unknown key "${k}"`);
-  }
 }
 
 function int(v: unknown, field: string, min: number, max: number): number {
@@ -142,7 +130,7 @@ function bundlePath(v: unknown, field: string, ext: RegExp, extName: string, fil
   return p;
 }
 
-function normalize(doc: unknown, files: Set<string> | null): NormalizedManifest {
+function normalize(doc: unknown, files: Set<string> | null, privileged: boolean): NormalizedManifest {
   if (!isObject(doc)) throw new Invalid("", "manifest must be a JSON object");
   checkKeys(doc, TOP_KEYS, []);
 
@@ -198,6 +186,22 @@ function normalize(doc: unknown, files: Set<string> | null): NormalizedManifest 
   }
   if (level === 1 && features.length > 0) {
     throw new Invalid("/permissions/features", "a level 1 manifest must have no features");
+  }
+  features.forEach((f, i) => {
+    const field = pointer("permissions", "features", i);
+    if (!privileged && (PRIVILEGED_FEATURES as readonly string[]).includes(f)) {
+      throw new Invalid(field, `feature "${f}" needs a daemon with intentAppsPrivileged`);
+    }
+    if (level === 2 && (LEVEL3_FEATURES as readonly string[]).includes(f)) {
+      throw new Invalid(field, `feature "${f}" needs level 3`);
+    }
+  });
+  let scopes: NormalizedScopes = {};
+  if ("scopes" in perms) {
+    if (!privileged) throw new Invalid("/permissions/scopes", "scopes need a daemon with intentAppsPrivileged");
+    scopes = normalizeScopes(perms.scopes, level, features);
+  } else {
+    scopes = normalizeScopes({}, level, features);
   }
 
   const window: WindowSpec = { ...WINDOW_DEFAULTS };
@@ -255,7 +259,7 @@ function normalize(doc: unknown, files: Set<string> | null): NormalizedManifest 
     description,
     icon,
     entry,
-    permissions: { level, features },
+    permissions: { level, features, scopes },
     window,
     publisher,
     updateUrl,
@@ -291,15 +295,15 @@ export function validateManifest(input: unknown, opts: ValidateManifestOptions =
   const files = opts.files === undefined ? null : new Set(opts.files);
   let manifest: NormalizedManifest;
   try {
-    manifest = normalize(doc, files);
+    manifest = normalize(doc, files, opts.privileged ?? true);
   } catch (e) {
     if (e instanceof Invalid) {
       return { ok: false, error: { code: "invalid-manifest", detail: e.detail, field: e.field } };
     }
     throw e;
   }
-  if ((opts.install ?? true) && manifest.permissions.level === 3) {
-    return { ok: false, error: { code: "level-unavailable", detail: "level 3 is not available in this version" } };
+  if (!(opts.privileged ?? true) && (opts.install ?? true) && manifest.permissions.level === 3) {
+    return { ok: false, error: { code: "level-unavailable", detail: "level 3 needs a daemon with intentAppsPrivileged" } };
   }
   return { ok: true, manifest };
 }

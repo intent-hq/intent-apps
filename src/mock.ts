@@ -1,18 +1,30 @@
 import { IntentError, toIntentError } from "./errors.js";
+import { validateManifest } from "./manifest.js";
+import { createPrivileged, type PrivilegedControls, type PrivilegedOptions } from "./mock-privileged.js";
+import { defaultExecutionPolicy } from "./risk.js";
 import { charCount, compareUtf8, CONTROL_RE, trimWhiteSpace, utf8Length } from "./paths.js";
 import {
+  BRIDGE_EVENTS,
   BRIDGE_VERSION,
+  LEVEL2_FEATURES,
   LIMITS,
+  SCOPED_FEATURES,
+  SHELL_BINDING,
+  USER_PICK,
   type AppInfo,
   type AppModelProvider,
   type BridgeEventMap,
   type BridgeEventType,
   type CompleteRequest,
   type CompleteResult,
+  type ExecutionPolicy,
   type Feature,
+  type GrantedScopes,
   type IntentBridge,
   type Level,
+  type Manifest,
   type ModelsListResult,
+  type NormalizedScopes,
   type NotificationRequest,
   type Platform,
   type SessionEndReason,
@@ -29,15 +41,39 @@ export interface MockStorageBackend {
   readonly length: number;
 }
 
-export interface MockBridgeOptions {
+export interface MockBridgeOptions extends PrivilegedOptions {
+  /**
+   * Take `appId`, `name`, `version`, `level` and `features` from this
+   * manifest, and grant every requested scope (`~/` expanded with `home`;
+   * a `$USER_PICK` entry is granted only through the pickers). Explicit
+   * options below win. An invalid manifest throws.
+   */
+  manifest?: Manifest;
   appId?: string;
   name?: string;
   version?: string;
   /** Default: the hash of an empty bundle. Pass the real hash (`intent-apps hash <dir>`) to match. */
   bundleHash?: string;
   level?: Level;
-  /** The approved features. Default: every feature the level allows. */
+  /**
+   * The approved features. Default: the manifest features, else every
+   * feature the level allows that needs no scope, plus every scoped feature
+   * whose scope is in `grantedScopes`.
+   */
   features?: Feature[];
+  /**
+   * M3: the granted scopes (`App.approval.grantedScopes`). Default: from
+   * `manifest`, else null. A granted feature without its scope is refused
+   * with `scope-denied` (or `path-outside-root` for fs).
+   */
+  grantedScopes?: GrantedScopes | null;
+  /**
+   * M3: the requested scopes, for the `$USER_PICK` checks of the pickers.
+   * Default: from `manifest`, else `grantedScopes`.
+   */
+  requestedScopes?: NormalizedScopes;
+  /** M3: default from the granted exec scope, as `app.approve` does. */
+  executionPolicy?: ExecutionPolicy | null;
   platform?: Platform;
   /**
    * Where storage values live. `"memory"` (default) or a `Storage`-like
@@ -66,7 +102,7 @@ export interface MockBridgeOptions {
 }
 
 /** Test controls of the mock: what the host or the daemon would do. */
-export interface MockControls {
+export interface MockControls extends PrivilegedControls {
   /** End the session the way the host does: emit `session-ended`, then refuse every call with `disconnected`. */
   endSession(reason: SessionEndReason): void;
   /** Fire a registered global shortcut. Returns false when it is not registered. */
@@ -107,7 +143,33 @@ export const MOCK_PROVIDERS: ModelsListResult = {
 };
 
 const EMPTY_BUNDLE_HASH = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-const LEVEL2_FEATURES: Feature[] = ["notifications", "models", "globalShortcuts", "alwaysOnTop"];
+
+/** Grant every requested scope: expand `~/`, drop `$USER_PICK` (picks are session grants). */
+function grantAll(requested: NormalizedScopes, home: string): GrantedScopes {
+  const g: GrantedScopes = structuredClone(requested);
+  if (g.fs !== undefined) {
+    const expand = (l: string[] | undefined) =>
+      l?.filter((e) => e !== USER_PICK).map((e) => (e.startsWith("~/") ? home.replace(/\/+$/, "") + e.slice(1) : e));
+    const read = expand(g.fs.read);
+    const write = expand(g.fs.write);
+    g.fs = {};
+    if (read !== undefined) g.fs.read = read;
+    if (write !== undefined) g.fs.write = write;
+  }
+  // "$SHELL" stays in a binding only when allowShell is granted.
+  if (g.secrets?.bindings !== undefined && g.exec?.allowShell !== true) {
+    for (const b of Object.values(g.secrets.bindings)) b.commands = b.commands.filter((c) => c !== SHELL_BINDING);
+  }
+  return g;
+}
+
+/** The scoped features that `granted` has a scope for. */
+function scopedFeaturesOf(granted: GrantedScopes | null): Feature[] {
+  if (granted === null) return [];
+  return SCOPED_FEATURES.filter((f) =>
+    f === "fsRead" ? granted.fs?.read !== undefined : f === "fsWrite" ? granted.fs?.write !== undefined : granted[f] !== undefined,
+  );
+}
 
 function invalidParams(detail: string): IntentError {
   return new IntentError("invalid-params", detail, { detail });
@@ -163,15 +225,41 @@ class MemoryBackend implements MockStorageBackend {
  * (protocol §5.60), with in-memory or `localStorage` storage and a fake model.
  */
 export function createMockBridge(options: MockBridgeOptions = {}): MockBridge {
-  const level: Level = options.level ?? 2;
-  const features: Feature[] = [...(options.features ?? (level >= 2 ? LEVEL2_FEATURES : []))];
+  let fromManifest: { level: Level; features: Feature[]; scopes: NormalizedScopes; id: string; name: string; version: string } | null = null;
+  if (options.manifest !== undefined) {
+    const r = validateManifest(options.manifest);
+    if (!r.ok) throw new IntentError("invalid-params", `mock manifest: ${r.error.detail} (${r.error.field ?? ""})`);
+    const m = r.manifest;
+    fromManifest = { ...m.permissions, id: m.id, name: m.name, version: m.version };
+  }
+  const level: Level = options.level ?? fromManifest?.level ?? 2;
+  const home = options.home ?? "/home/mock";
+  const grantedScopes: GrantedScopes | null =
+    options.grantedScopes !== undefined ? options.grantedScopes : fromManifest !== null ? grantAll(fromManifest.scopes, home) : null;
+  const requestedScopes: NormalizedScopes = options.requestedScopes ?? fromManifest?.scopes ?? grantedScopes ?? {};
+  const unscoped = (f: Feature) => !(SCOPED_FEATURES as readonly string[]).includes(f);
+  const defaultFeatures = (): Feature[] => {
+    if (level === 1) return [];
+    const l2 = LEVEL2_FEATURES.filter(unscoped);
+    if (level === 2) return [...l2];
+    return [...l2, "clipboardRead", ...scopedFeaturesOf(grantedScopes)];
+  };
+  const features: Feature[] = [...(options.features ?? fromManifest?.features ?? defaultFeatures())];
+  const executionPolicy: ExecutionPolicy | null =
+    options.executionPolicy !== undefined
+      ? options.executionPolicy
+      : features.includes("exec") && grantedScopes !== null
+        ? defaultExecutionPolicy(grantedScopes)
+        : null;
   const info: AppInfo = {
-    appId: options.appId ?? "mock-app",
-    name: options.name ?? "Mock App",
-    version: options.version ?? "0.0.0",
+    appId: options.appId ?? fromManifest?.id ?? "mock-app",
+    name: options.name ?? fromManifest?.name ?? "Mock App",
+    version: options.version ?? fromManifest?.version ?? "0.0.0",
     bundleHash: options.bundleHash ?? EMPTY_BUNDLE_HASH,
     level,
     features: [...features],
+    grantedScopes: grantedScopes === null ? null : structuredClone(grantedScopes),
+    executionPolicy: executionPolicy === null ? null : { ...executionPolicy },
     platform: options.platform ?? "linux",
     bridgeVersion: BRIDGE_VERSION,
   };
@@ -187,6 +275,8 @@ export function createMockBridge(options: MockBridgeOptions = {}): MockBridge {
   const listeners: { [K in BridgeEventType]: Set<(d: BridgeEventMap[K]) => void> } = {
     shortcut: new Set(),
     "session-ended": new Set(),
+    "tray-action": new Set(),
+    "secrets-changed": new Set(),
   };
   const inFlight = new Set<AbortController>();
   let alwaysOnTop = false;
@@ -219,6 +309,24 @@ export function createMockBridge(options: MockBridgeOptions = {}): MockBridge {
     }
   };
 
+  const privileged = createPrivileged(
+    {
+      appId: info.appId,
+      sessionId: "as_mock_1",
+      level,
+      features,
+      requested: requestedScopes,
+      granted: grantedScopes,
+      executionPolicy,
+      ended: () => ended !== null,
+      daemon,
+      host,
+      emit,
+      now,
+    },
+    { ...options, home },
+  );
+
   const storageKeys = (): string[] => {
     const keys: string[] = [];
     for (let i = 0; i < backend.length; i++) {
@@ -247,7 +355,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): MockBridge {
     app: {
       async info() {
         host(1);
-        return { ...info, features: [...info.features] };
+        return structuredClone(info);
       },
     },
 
@@ -462,13 +570,21 @@ export function createMockBridge(options: MockBridgeOptions = {}): MockBridge {
       },
     },
 
+    ...privileged.groups,
+
     on(type, listener) {
-      if (type !== "shortcut" && type !== "session-ended") {
+      if (!(BRIDGE_EVENTS as readonly string[]).includes(type)) {
         throw new IntentError("not-supported", `Unknown event ${String(type)}`);
       }
       if (typeof listener !== "function") throw invalidParams("listener must be a function");
-      if (type === "shortcut" && (level < 2 || !features.includes("globalShortcuts"))) {
-        throw forbidden("feature globalShortcuts not approved");
+      const needs: Partial<Record<BridgeEventType, [Level, Feature]>> = {
+        shortcut: [2, "globalShortcuts"],
+        "tray-action": [2, "tray"],
+        "secrets-changed": [3, "secrets"],
+      };
+      const need = needs[type];
+      if (need !== undefined && (level < need[0] || !features.includes(need[1]))) {
+        throw forbidden(`feature ${need[1]} not approved`);
       }
       const set = listeners[type] as Set<typeof listener>;
       set.add(listener);
@@ -478,15 +594,16 @@ export function createMockBridge(options: MockBridgeOptions = {}): MockBridge {
     },
   };
 
-  const controls: MockControls = {
-    endSession(reason) {
+  const base = {
+    endSession(reason: SessionEndReason) {
       if (ended !== null) return;
       ended = reason;
       for (const ac of inFlight) ac.abort();
       shortcuts.clear();
+      privileged.end();
       emit("session-ended", { reason });
     },
-    pressShortcut(accelerator) {
+    pressShortcut(accelerator: string) {
       if (ended !== null || !shortcuts.has(accelerator)) return false;
       emit("shortcut", { accelerator });
       return true;
@@ -505,6 +622,11 @@ export function createMockBridge(options: MockBridgeOptions = {}): MockBridge {
     },
     usedBytes,
   };
+  // Keep the getters of both parts (a spread would read them once).
+  const controls = Object.defineProperties(
+    {},
+    { ...Object.getOwnPropertyDescriptors(privileged.controls), ...Object.getOwnPropertyDescriptors(base) },
+  ) as MockControls;
 
   return Object.assign(toRawBridge(bridge), { mock: controls });
 }
@@ -545,6 +667,13 @@ function toRawBridge(b: IntentBridge): IntentBridge {
     models: group(b.models),
     window: group(b.window),
     shortcuts: group(b.shortcuts),
+    network: group(b.network),
+    exec: group(b.exec),
+    fs: group(b.fs),
+    clipboard: group(b.clipboard),
+    secrets: group(b.secrets),
+    os: group(b.os),
+    tray: group(b.tray),
     on(type, listener) {
       try {
         return b.on(type, listener);
