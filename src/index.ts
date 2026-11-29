@@ -1,6 +1,14 @@
 export * from "./types.js";
 export * from "./errors.js";
-export { connect, hasBridge, resetConnection, wrapBridge, type ConnectOptions, type IntentClient } from "./client.js";
+export {
+  connect,
+  hasBridge,
+  resetConnection,
+  wrapBridge,
+  type ConnectOptions,
+  type FsTextHelpers,
+  type IntentClient,
+} from "./client.js";
 export {
   createMockBridge,
   MOCK_PROVIDERS,
@@ -9,6 +17,39 @@ export {
   type MockControls,
   type MockStorageBackend,
 } from "./mock.js";
+export {
+  isBlockedAddress,
+  type MockExecRequest,
+  type MockExecResponse,
+  type MockFetchRequest,
+  type MockFetchResponse,
+  type MockPermissionPrompt,
+  type MockPickRequest,
+  type MockSecretRequest,
+  type PrivilegedControls,
+  type PrivilegedOptions,
+} from "./mock-privileged.js";
+export {
+  commandProblem,
+  effectiveBinding,
+  fsEntryProblem,
+  normalizeScopes,
+  originMatches,
+  originProblem,
+  PROGRAM_NAME_RE,
+  SECRET_NAME_RE,
+} from "./scopes.js";
+export {
+  computeRisk,
+  defaultExecutionPolicy,
+  isBroadWritePath,
+  isSensitivePath,
+  riskFlags,
+  SENSITIVE_HOME_PATHS,
+  SENSITIVE_HOME_PATHS_MAC,
+  type RiskOptions,
+} from "./risk.js";
+export { base64ToBytes, base64ToText, bytesToBase64, textToBase64 } from "./base64.js";
 export {
   validateManifest,
   APP_ID_RE,

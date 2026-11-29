@@ -1,5 +1,9 @@
 #!/usr/bin/env node
+import { homedir } from "node:os";
 import { resolve } from "node:path";
+
+import { computeRisk } from "../risk.js";
+import type { Platform } from "../types.js";
 
 import { BundleError, loadBundle } from "./bundle.js";
 import { initApp } from "./init.js";
@@ -8,11 +12,18 @@ import { serveBundle } from "./serve.js";
 const USAGE = `intent-apps — tools for Intent app bundles
 
 Usage:
-  intent-apps validate <dir>              Check a bundle like app.install does (JSON result)
+  intent-apps validate <dir> [--no-privileged]   Check a bundle like app.install does (JSON result,
+                                          with the risk tier); --no-privileged checks like a
+                                          daemon without intentAppsPrivileged (M1/M2)
   intent-apps hash <dir>                  Print the bundle hash
   intent-apps serve <dir> [--port N]      Serve the bundle with the app CSP (mock bridge)
-  intent-apps init <dir> --id <id> --name <name>   Start an app from the template
+  intent-apps init <dir> --id <id> --name <name> [--template quick-call|repo-glance]
+                                          Start an app from a template
 `;
+
+function platform(): Platform {
+  return process.platform === "darwin" ? "mac" : process.platform === "win32" ? "windows" : "linux";
+}
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -33,12 +44,13 @@ async function main(argv: string[]): Promise<number> {
   try {
     switch (cmd) {
       case "validate": {
-        const b = await loadBundle(dir);
+        const b = await loadBundle(dir, { privileged: !rest.includes("--no-privileged") });
         console.log(
           JSON.stringify(
             {
               ok: true,
               manifest: b.manifest,
+              risk: computeRisk(b.manifest.permissions, { home: homedir(), platform: platform() }),
               bundleHash: b.bundleHash,
               fileCount: b.fileCount,
               sizeBytes: b.sizeBytes,
@@ -67,7 +79,8 @@ async function main(argv: string[]): Promise<number> {
           process.stderr.write("init needs --id and --name\n");
           return 2;
         }
-        await initApp(dir, { id, name });
+        const template = flag(rest, "--template");
+        await initApp(dir, template === undefined ? { id, name } : { id, name, template });
         console.log(`Created ${dir}. Next: intent-apps serve ${dirArg}`);
         return 0;
       }

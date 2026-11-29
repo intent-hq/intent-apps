@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, cpSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, cpSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -49,6 +49,9 @@ test("node directory hash equals the in-memory hash for every vector", async () 
       mkdirSync(join(p, ".."), { recursive: true });
       writeFileSync(p, f.content);
     }
+    // Some file systems (APFS) treat NFC and NFD names as one name: the vector
+    // then cannot exist on this disk, so only the in-memory check applies.
+    if (readdirSync(dir, { recursive: true }).filter((e) => statSync(join(dir, e)).isFile()).length !== v.files.length) continue;
     assert.equal(await hashBundleDir(dir), v.hash, v.name);
   }
 });

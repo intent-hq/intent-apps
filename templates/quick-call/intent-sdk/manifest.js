@@ -1,6 +1,7 @@
 // Vendored from @intent-hq/apps (intent-hq/intent-apps). Do not edit: run `npm run sync-template`.
 import { bundlePathProblem, charCount, CONTROL_RE, PRINTABLE_ASCII_RE, trimWhiteSpace, utf8Length } from "./paths.js";
-import { FEATURES, LIMITS, MANIFEST_VERSION, } from "./types.js";
+import { checkKeys, Invalid, isObject, normalizeScopes, pointer } from "./scopes.js";
+import { FEATURES, LEVEL3_FEATURES, LIMITS, PRIVILEGED_FEATURES, MANIFEST_VERSION, } from "./types.js";
 export const APP_ID_RE = /^[a-z0-9](?:[a-z0-9-]{1,62})[a-z0-9]$/;
 /** SemVer 2.0.0, the regex from semver.org. */
 export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
@@ -25,7 +26,7 @@ const TOP_KEYS = new Set([
     "publisher",
     "updateUrl",
 ]);
-const PERMISSION_KEYS = new Set(["level", "features"]);
+const PERMISSION_KEYS = new Set(["level", "features", "scopes"]);
 const WINDOW_KEYS = new Set(["width", "height", "minWidth", "minHeight", "resizable", "alwaysOnTop"]);
 const PUBLISHER_KEYS = new Set(["name", "url", "keyId"]);
 /** 1–256 printable ASCII chars (U+0021–U+007E): `publisher.keyId` and the signature `keyId`. */
@@ -61,27 +62,6 @@ export function httpsUrlProblem(v) {
         return "must have a host";
     return null;
 }
-class Invalid extends Error {
-    field;
-    detail;
-    constructor(field, detail) {
-        super(detail);
-        this.field = field;
-        this.detail = detail;
-    }
-}
-function isObject(v) {
-    return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-function pointer(...parts) {
-    return parts.map((p) => "/" + String(p).replace(/~/g, "~0").replace(/\//g, "~1")).join("");
-}
-function checkKeys(obj, allowed, base) {
-    for (const k of Object.keys(obj)) {
-        if (!allowed.has(k))
-            throw new Invalid(pointer(...base, k), `unknown key "${k}"`);
-    }
-}
 function int(v, field, min, max) {
     if (typeof v !== "number" || !Number.isInteger(v))
         throw new Invalid(field, "must be an integer");
@@ -110,7 +90,7 @@ function bundlePath(v, field, ext, extName, files) {
         throw new Invalid(field, `no file "${p}" in the bundle`);
     return p;
 }
-function normalize(doc, files) {
+function normalize(doc, files, privileged) {
     if (!isObject(doc))
         throw new Invalid("", "manifest must be a JSON object");
     checkKeys(doc, TOP_KEYS, []);
@@ -171,6 +151,24 @@ function normalize(doc, files) {
     }
     if (level === 1 && features.length > 0) {
         throw new Invalid("/permissions/features", "a level 1 manifest must have no features");
+    }
+    features.forEach((f, i) => {
+        const field = pointer("permissions", "features", i);
+        if (!privileged && PRIVILEGED_FEATURES.includes(f)) {
+            throw new Invalid(field, `feature "${f}" needs a daemon with intentAppsPrivileged`);
+        }
+        if (level === 2 && LEVEL3_FEATURES.includes(f)) {
+            throw new Invalid(field, `feature "${f}" needs level 3`);
+        }
+    });
+    let scopes = {};
+    if ("scopes" in perms) {
+        if (!privileged)
+            throw new Invalid("/permissions/scopes", "scopes need a daemon with intentAppsPrivileged");
+        scopes = normalizeScopes(perms.scopes, level, features);
+    }
+    else {
+        scopes = normalizeScopes({}, level, features);
     }
     const window = { ...WINDOW_DEFAULTS };
     if ("window" in doc) {
@@ -238,7 +236,7 @@ function normalize(doc, files) {
         description,
         icon,
         entry,
-        permissions: { level, features },
+        permissions: { level, features, scopes },
         window,
         publisher,
         updateUrl,
@@ -275,7 +273,7 @@ export function validateManifest(input, opts = {}) {
     const files = opts.files === undefined ? null : new Set(opts.files);
     let manifest;
     try {
-        manifest = normalize(doc, files);
+        manifest = normalize(doc, files, opts.privileged ?? true);
     }
     catch (e) {
         if (e instanceof Invalid) {
@@ -283,8 +281,8 @@ export function validateManifest(input, opts = {}) {
         }
         throw e;
     }
-    if ((opts.install ?? true) && manifest.permissions.level === 3) {
-        return { ok: false, error: { code: "level-unavailable", detail: "level 3 is not available in this version" } };
+    if (!(opts.privileged ?? true) && (opts.install ?? true) && manifest.permissions.level === 3) {
+        return { ok: false, error: { code: "level-unavailable", detail: "level 3 needs a daemon with intentAppsPrivileged" } };
     }
     return { ok: true, manifest };
 }

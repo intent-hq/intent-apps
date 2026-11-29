@@ -1,7 +1,10 @@
 // Vendored from @intent-hq/apps (intent-hq/intent-apps). Do not edit: run `npm run sync-template`.
 import { IntentError, toIntentError } from "./errors.js";
+import { validateManifest } from "./manifest.js";
+import { createPrivileged } from "./mock-privileged.js";
+import { defaultExecutionPolicy } from "./risk.js";
 import { charCount, compareUtf8, CONTROL_RE, trimWhiteSpace, utf8Length } from "./paths.js";
-import { BRIDGE_VERSION, LIMITS, } from "./types.js";
+import { BRIDGE_EVENTS, BRIDGE_VERSION, LEVEL2_FEATURES, LIMITS, SCOPED_FEATURES, USER_PICK, } from "./types.js";
 export const MOCK_PROVIDERS = {
     defaultProvider: "mock",
     providers: [
@@ -27,7 +30,27 @@ export const MOCK_PROVIDERS = {
     ],
 };
 const EMPTY_BUNDLE_HASH = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-const LEVEL2_FEATURES = ["notifications", "models", "globalShortcuts", "alwaysOnTop"];
+/** Grant every requested scope: expand `~/`, drop `$USER_PICK` (picks are session grants). */
+function grantAll(requested, home) {
+    const g = structuredClone(requested);
+    if (g.fs !== undefined) {
+        const expand = (l) => l?.filter((e) => e !== USER_PICK).map((e) => (e.startsWith("~/") ? home.replace(/\/+$/, "") + e.slice(1) : e));
+        const read = expand(g.fs.read);
+        const write = expand(g.fs.write);
+        g.fs = {};
+        if (read !== undefined)
+            g.fs.read = read;
+        if (write !== undefined)
+            g.fs.write = write;
+    }
+    return g;
+}
+/** The scoped features that `granted` has a scope for. */
+function scopedFeaturesOf(granted) {
+    if (granted === null)
+        return [];
+    return SCOPED_FEATURES.filter((f) => f === "fsRead" ? granted.fs?.read !== undefined : f === "fsWrite" ? granted.fs?.write !== undefined : granted[f] !== undefined);
+}
 function invalidParams(detail) {
     return new IntentError("invalid-params", detail, { detail });
 }
@@ -79,15 +102,42 @@ class MemoryBackend {
  * (protocol §5.60), with in-memory or `localStorage` storage and a fake model.
  */
 export function createMockBridge(options = {}) {
-    const level = options.level ?? 2;
-    const features = [...(options.features ?? (level >= 2 ? LEVEL2_FEATURES : []))];
+    let fromManifest = null;
+    if (options.manifest !== undefined) {
+        const r = validateManifest(options.manifest);
+        if (!r.ok)
+            throw new IntentError("invalid-params", `mock manifest: ${r.error.detail} (${r.error.field ?? ""})`);
+        const m = r.manifest;
+        fromManifest = { ...m.permissions, id: m.id, name: m.name, version: m.version };
+    }
+    const level = options.level ?? fromManifest?.level ?? 2;
+    const home = options.home ?? "/home/mock";
+    const grantedScopes = options.grantedScopes !== undefined ? options.grantedScopes : fromManifest !== null ? grantAll(fromManifest.scopes, home) : null;
+    const requestedScopes = options.requestedScopes ?? fromManifest?.scopes ?? grantedScopes ?? {};
+    const unscoped = (f) => !SCOPED_FEATURES.includes(f);
+    const defaultFeatures = () => {
+        if (level === 1)
+            return [];
+        const l2 = LEVEL2_FEATURES.filter(unscoped);
+        if (level === 2)
+            return [...l2];
+        return [...l2, "clipboardRead", ...scopedFeaturesOf(grantedScopes)];
+    };
+    const features = [...(options.features ?? fromManifest?.features ?? defaultFeatures())];
+    const executionPolicy = options.executionPolicy !== undefined
+        ? options.executionPolicy
+        : features.includes("exec") && grantedScopes !== null
+            ? defaultExecutionPolicy(grantedScopes)
+            : null;
     const info = {
-        appId: options.appId ?? "mock-app",
-        name: options.name ?? "Mock App",
-        version: options.version ?? "0.0.0",
+        appId: options.appId ?? fromManifest?.id ?? "mock-app",
+        name: options.name ?? fromManifest?.name ?? "Mock App",
+        version: options.version ?? fromManifest?.version ?? "0.0.0",
         bundleHash: options.bundleHash ?? EMPTY_BUNDLE_HASH,
         level,
         features: [...features],
+        grantedScopes: grantedScopes === null ? null : structuredClone(grantedScopes),
+        executionPolicy: executionPolicy === null ? null : { ...executionPolicy },
         platform: options.platform ?? "linux",
         bridgeVersion: BRIDGE_VERSION,
     };
@@ -102,6 +152,8 @@ export function createMockBridge(options = {}) {
     const listeners = {
         shortcut: new Set(),
         "session-ended": new Set(),
+        "tray-action": new Set(),
+        "secrets-changed": new Set(),
     };
     const inFlight = new Set();
     let alwaysOnTop = false;
@@ -135,6 +187,20 @@ export function createMockBridge(options = {}) {
             throw forbidden(feature === undefined ? undefined : `feature ${feature} not approved`);
         }
     };
+    const privileged = createPrivileged({
+        appId: info.appId,
+        sessionId: "as_mock_1",
+        level,
+        features,
+        requested: requestedScopes,
+        granted: grantedScopes,
+        executionPolicy,
+        ended: () => ended !== null,
+        daemon,
+        host,
+        emit,
+        now,
+    }, { ...options, home });
     const storageKeys = () => {
         const keys = [];
         for (let i = 0; i < backend.length; i++) {
@@ -164,7 +230,7 @@ export function createMockBridge(options = {}) {
         app: {
             async info() {
                 host(1);
-                return { ...info, features: [...info.features] };
+                return structuredClone(info);
             },
         },
         storage: {
@@ -396,14 +462,21 @@ export function createMockBridge(options = {}) {
                 shortcuts.clear();
             },
         },
+        ...privileged.groups,
         on(type, listener) {
-            if (type !== "shortcut" && type !== "session-ended") {
+            if (!BRIDGE_EVENTS.includes(type)) {
                 throw new IntentError("not-supported", `Unknown event ${String(type)}`);
             }
             if (typeof listener !== "function")
                 throw invalidParams("listener must be a function");
-            if (type === "shortcut" && (level < 2 || !features.includes("globalShortcuts"))) {
-                throw forbidden("feature globalShortcuts not approved");
+            const needs = {
+                shortcut: [2, "globalShortcuts"],
+                "tray-action": [2, "tray"],
+                "secrets-changed": [3, "secrets"],
+            };
+            const need = needs[type];
+            if (need !== undefined && (level < need[0] || !features.includes(need[1]))) {
+                throw forbidden(`feature ${need[1]} not approved`);
             }
             const set = listeners[type];
             set.add(listener);
@@ -412,7 +485,7 @@ export function createMockBridge(options = {}) {
             };
         },
     };
-    const controls = {
+    const base = {
         endSession(reason) {
             if (ended !== null)
                 return;
@@ -420,6 +493,7 @@ export function createMockBridge(options = {}) {
             for (const ac of inFlight)
                 ac.abort();
             shortcuts.clear();
+            privileged.end();
             emit("session-ended", { reason });
         },
         pressShortcut(accelerator) {
@@ -442,6 +516,8 @@ export function createMockBridge(options = {}) {
         },
         usedBytes,
     };
+    // Keep the getters of both parts (a spread would read them once).
+    const controls = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(privileged.controls), ...Object.getOwnPropertyDescriptors(base) });
     return Object.assign(toRawBridge(bridge), { mock: controls });
 }
 function toRaw(e) {
@@ -470,6 +546,13 @@ function toRawBridge(b) {
         models: group(b.models),
         window: group(b.window),
         shortcuts: group(b.shortcuts),
+        network: group(b.network),
+        exec: group(b.exec),
+        fs: group(b.fs),
+        clipboard: group(b.clipboard),
+        secrets: group(b.secrets),
+        os: group(b.os),
+        tray: group(b.tray),
         on(type, listener) {
             try {
                 return b.on(type, listener);

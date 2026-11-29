@@ -114,13 +114,16 @@ test("manifest errors carry field pointers; icon must exist", async () => {
   assert.deepEqual([d.code, d.field], ["invalid-manifest", "/icon"]);
 });
 
-test("level 3 is level-unavailable at install", async () => {
+test("level 3 installs with intentAppsPrivileged and is level-unavailable without it", async () => {
   const dir = fresh();
   writeFileSync(
     join(dir, "intent-app.json"),
     JSON.stringify({ manifestVersion: 1, id: "hello", name: "Hello", version: "1.0.0", permissions: { level: 3 } }),
   );
-  assert.equal((await refusal(loadBundle(dir))).code, "level-unavailable");
+  writeFileSync(join(dir, "index.html"), "<!doctype html>");
+  assert.equal((await loadBundle(dir)).manifest.permissions.level, 3);
+  assert.equal((await refusal(loadBundle(dir, { privileged: false }))).code, "level-unavailable");
+  assert.equal((await loadBundle(dir, { privileged: false, install: false })).manifest.permissions.level, 3);
 });
 
 test("mime types follow the readBundle table", () => {

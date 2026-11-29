@@ -1,6 +1,7 @@
 import { IntentError, toIntentError } from "./errors.js";
 import { createMockBridge, type MockBridge, type MockBridgeOptions } from "./mock.js";
-import { BRIDGE_VERSION, type IntentBridge } from "./types.js";
+import { base64ToBytes, textToBase64 } from "./base64.js";
+import { BRIDGE_CALLS, BRIDGE_VERSION, type FsWriteOptions, type IntentBridge } from "./types.js";
 
 export interface ConnectOptions {
   /**
@@ -14,8 +15,17 @@ export interface ConnectOptions {
   mockOptions?: MockBridgeOptions;
 }
 
+/** Extra helpers on `fs` (SDK only, built on `fs.read` / `fs.write`). */
+export interface FsTextHelpers {
+  /** Read a whole file as UTF-8 text (bad sequences become U+FFFD). Reads in 16 MiB pages until `eof`. */
+  readText(path: string): Promise<string>;
+  /** Write UTF-8 text. Same options as `fs.write`. */
+  writeText(path: string, text: string, opts?: FsWriteOptions): Promise<{ sizeBytes: number }>;
+}
+
 /** The typed client: the bridge with every rejection turned into an `IntentError`. */
-export type IntentClient = IntentBridge & {
+export type IntentClient = Omit<IntentBridge, "fs"> & {
+  fs: IntentBridge["fs"] & FsTextHelpers;
   /** True when the client talks to the mock bridge, not the app host. */
   readonly isMock: boolean;
   /** The mock controls, when `isMock`. */
@@ -42,39 +52,83 @@ function wrapAsync<A extends unknown[], R>(fn: (...a: A) => Promise<R>): (...a: 
   };
 }
 
+type Group = Record<string, (...a: never[]) => Promise<unknown>>;
+
+/**
+ * Wrap each method of a bridge group. Trailing `undefined` arguments are
+ * dropped, so the host sees `storage.list()` and not `storage.list(undefined)`.
+ * A group the host does not have (an older host) rejects with `not-supported`.
+ */
+function wrapGroup<T extends object>(b: IntentBridge, name: string, methods: readonly string[]): T {
+  const out: Record<string, unknown> = {};
+  for (const m of methods) {
+    out[m] = wrapAsync(async (...a: unknown[]) => {
+      const g = (b as unknown as Record<string, Group | undefined>)[name];
+      const fn = g?.[m] as ((...x: unknown[]) => Promise<unknown>) | undefined;
+      if (typeof fn !== "function") throw new IntentError("not-supported", `intent.${name}.${m} is not supported by this host`);
+      while (a.length > 0 && a[a.length - 1] === undefined) a.pop();
+      return fn.apply(g, a);
+    });
+  }
+  return out as T;
+}
+
+/** Bridge call names by group: `{ storage: ["get", "set", …], … }`. */
+const GROUPS: Record<string, string[]> = {};
+for (const call of BRIDGE_CALLS) {
+  const [g, m] = call.split(".") as [string, string];
+  (GROUPS[g] ??= []).push(m);
+}
+
 /** Wrap a bridge object (host or mock) as an `IntentClient`. */
 export function wrapBridge(bridge: IntentBridge, isMock = false): IntentClient {
   if (bridge.bridgeVersion !== BRIDGE_VERSION) {
     throw new IntentError("not-supported", `Unsupported bridge version ${String(bridge.bridgeVersion)}`);
   }
   const b = bridge;
+  const g = <K extends keyof IntentBridge>(k: K): IntentBridge[K] => wrapGroup<IntentBridge[K] & object>(b, k, GROUPS[k]!);
+  const fs = g("fs");
+  const readText = async (path: string): Promise<string> => {
+    const chunks: Uint8Array[] = [];
+    let offset = 0;
+    for (;;) {
+      const r = await fs.read(path, offset === 0 ? undefined : { offset });
+      const bytes = base64ToBytes(r.contentBase64);
+      chunks.push(bytes);
+      offset += r.bytesRead;
+      if (r.eof || r.bytesRead === 0) break;
+    }
+    const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    let i = 0;
+    for (const c of chunks) {
+      all.set(c, i);
+      i += c.length;
+    }
+    return new TextDecoder("utf-8").decode(all);
+  };
   return {
     bridgeVersion: BRIDGE_VERSION,
     isMock,
     mock: isMock ? ((bridge as MockBridge).mock ?? null) : null,
-    app: { info: wrapAsync(() => b.app.info()) },
-    storage: {
-      get: wrapAsync((key: string) => b.storage.get(key)),
-      set: wrapAsync((key: string, value: unknown) => b.storage.set(key, value)),
-      delete: wrapAsync((key: string) => b.storage.delete(key)),
-      list: wrapAsync((opts?: Parameters<IntentBridge["storage"]["list"]>[0]) =>
-        opts === undefined ? b.storage.list() : b.storage.list(opts),
+    app: g("app"),
+    storage: g("storage"),
+    notifications: g("notifications"),
+    models: g("models"),
+    window: g("window"),
+    shortcuts: g("shortcuts"),
+    network: g("network"),
+    exec: g("exec"),
+    fs: {
+      ...fs,
+      readText: wrapAsync(readText),
+      writeText: wrapAsync((path: string, text: string, opts?: FsWriteOptions) =>
+        opts === undefined ? fs.write(path, textToBase64(text)) : fs.write(path, textToBase64(text), opts),
       ),
     },
-    notifications: { show: wrapAsync((n: Parameters<IntentBridge["notifications"]["show"]>[0]) => b.notifications.show(n)) },
-    models: {
-      list: wrapAsync(() => b.models.list()),
-      complete: wrapAsync((req: Parameters<IntentBridge["models"]["complete"]>[0]) => b.models.complete(req)),
-    },
-    window: {
-      setAlwaysOnTop: wrapAsync((on: boolean) => b.window.setAlwaysOnTop(on)),
-      close: wrapAsync(() => b.window.close()),
-    },
-    shortcuts: {
-      register: wrapAsync((acc: string) => b.shortcuts.register(acc)),
-      unregister: wrapAsync((acc: string) => b.shortcuts.unregister(acc)),
-      unregisterAll: wrapAsync(() => b.shortcuts.unregisterAll()),
-    },
+    clipboard: g("clipboard"),
+    secrets: g("secrets"),
+    os: g("os"),
+    tray: g("tray"),
     on(type, listener) {
       try {
         return b.on(type, listener);

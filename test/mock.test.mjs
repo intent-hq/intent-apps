@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { createMockBridge, IntentError, connect, resetConnection, wrapBridge } from "../dist/index.js";
 import { runCompliance, formatResults } from "../dist/compliance/index.js";
 
-const ALL = ["notifications", "models", "globalShortcuts", "alwaysOnTop"];
+const ALL = ["notifications", "models", "globalShortcuts", "alwaysOnTop", "clipboardWrite", "openExternal", "tray"];
 const fast = { complete: async (req) => `echo ${req.prompt}` };
 
 async function codeOf(p) {
@@ -25,6 +25,7 @@ const configs = [
   { level: 2, features: ["models"] },
   { level: 2, features: ["notifications", "globalShortcuts"] },
   { level: 2, features: ALL },
+  { level: 2, features: ["notifications", "models", "globalShortcuts", "alwaysOnTop"] },
 ];
 
 for (const expect of configs) {
