@@ -92,6 +92,15 @@ publisher as confirmed or treat a signature as trust. The signature file is not 
 bundle file: it is not hashed, served or counted in `fileCount` / `sizeBytes`, but it
 counts toward the 2000-file limit.
 
+## External links
+
+List `openExternal` if your app has external links. With `intentAppsPrivileged: 1`, a
+link that leaves the app (`window.open`, a `target` link, a navigation away) is handled
+like `intent.os.openExternal`: it needs the `openExternal` feature and a granted scheme
+at every level, else the host drops it without a message. A level 1 app has no
+features, so it cannot open external links. `validateManifest` cannot see links, so it
+gives no warning.
+
 ## Compliance suite
 
 ```js

@@ -211,6 +211,12 @@ The app runs under this Content-Security-Policy, with no network access:
 - No inline `<script>` and no `eval`: use `<script type="module" src="app.js">`.
   Inline styles are allowed.
 - No forms that submit (`form-action 'none'`), no iframes, no plugins.
+- **List `openExternal` if your app has external links.** A link that leaves the app
+  (`window.open`, `target="_blank"`, a navigation away) opens in the browser only with
+  the `openExternal` feature and a granted scheme (default `https`). Otherwise Intent
+  drops it without a message. This applies at every level, so a level 1 app cannot
+  open external links: use level 2 with `openExternal`. The app window itself never
+  navigates away.
 - Use `intent.storage` (or `localStorage`/IndexedDB, which are per app) for state.
 - A level 3 app has the same CSP. Its network, process and file access goes only
   through `intent.network`, `intent.exec` and `intent.fs`, which Intent checks.
