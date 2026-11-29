@@ -133,6 +133,12 @@ export interface PrivilegedOptions {
   promptAnswer?: "allow" | "deny" | "manual";
   /** Provided secret values by name. Only granted names count. */
   secrets?: Record<string, string>;
+  /**
+   * The OS credential store of the fake daemon host. `"available"` (default):
+   * provided values are persisted. `"unavailable"`: values are kept in memory
+   * only (`persisted: false`), as on a headless daemon.
+   */
+  secretStore?: "available" | "unavailable";
   /** Fake native picker. Return a path, paths, or null (cancel). Default: cancel. */
   pick?: (req: MockPickRequest) => string | string[] | null | Promise<string | string[] | null>;
   /** Start text of the fake clipboard. */
@@ -156,7 +162,15 @@ export interface PrivilegedControls {
   /** Pending `secrets.request` calls. */
   readonly secretRequests: ReadonlyArray<MockSecretRequest>;
   /** Provide a value as the user would (`app.secrets.provide`). Emits `secrets-changed`. */
-  provideSecret(name: string, value: string): void;
+  provideSecret(name: string, value: string): { provided: true; persisted: boolean };
+  /** Make the credential store available or unavailable for later `provideSecret` calls. */
+  setSecretStoreAvailable(available: boolean): void;
+  /**
+   * Act as if a persisted value can no longer be read (deleted outside Intent,
+   * access denied): `provided` turns false and calls that need it are
+   * `secret-missing`. Emits `secrets-changed`. Returns false when there was no value.
+   */
+  loseSecret(name: string): boolean;
   /** Drop one or all values (`app.secrets.forget`). Emits `secrets-changed` when one was dropped. */
   forgetSecret(name?: string): number;
   /** The fake clipboard text. */
@@ -396,10 +410,17 @@ export function createPrivileged(ctx: PrivilegedContext, o: PrivilegedOptions): 
 
   const pathGrants: { path: string; access: "read" | "write" }[] = [];
   const prompts = new Map<string, { prompt: MockPermissionPrompt; resolve: (allow: boolean) => void }>();
+  /** Provided values, and whether each is in the (fake) credential store. */
   const secretValues = new Map<string, string>();
+  const persistedNames = new Set<string>();
+  let storeAvailable = (o.secretStore ?? "available") === "available";
   const secretRequests: MockSecretRequest[] = [];
   const grantedNames = (): string[] => granted?.secrets?.names ?? [];
-  for (const [k, v] of Object.entries(o.secrets ?? {})) if (grantedNames().includes(k)) secretValues.set(k, v);
+  for (const [k, v] of Object.entries(o.secrets ?? {})) {
+    if (!grantedNames().includes(k)) continue;
+    secretValues.set(k, v);
+    if (storeAvailable) persistedNames.add(k);
+  }
   let clipboard = o.clipboardText ?? "";
   let focused = true;
   const openedUrls: string[] = [];
@@ -1067,7 +1088,7 @@ export function createPrivileged(ctx: PrivilegedContext, o: PrivilegedOptions): 
         ctx.daemon(3, "secrets");
         const secrets: AppSecretInfo[] = grantedNames().map((name) => {
           const b = effectiveBinding(granted!, name);
-          return { name, provided: secretValues.has(name), origins: b.origins, commands: b.commands };
+          return { name, provided: secretValues.has(name), persisted: persistedNames.has(name), origins: b.origins, commands: b.commands };
         });
         return { secrets };
       },
@@ -1163,13 +1184,28 @@ export function createPrivileged(ctx: PrivilegedContext, o: PrivilegedOptions): 
       }
       const had = secretValues.has(name);
       secretValues.set(name, value);
+      if (storeAvailable) persistedNames.add(name);
+      else persistedNames.delete(name);
       const i = secretRequests.findIndex((r) => r.name === name);
       if (i >= 0) secretRequests.splice(i, 1);
       changed(had ? [] : [name]);
+      return { provided: true, persisted: storeAvailable };
+    },
+    setSecretStoreAvailable(available) {
+      storeAvailable = available;
+    },
+    loseSecret(name) {
+      if (!secretValues.delete(name)) return false;
+      persistedNames.delete(name);
+      changed([name]);
+      return true;
     },
     forgetSecret(name) {
       const names = name === undefined ? [...secretValues.keys()] : secretValues.has(name) ? [name] : [];
-      for (const n of names) secretValues.delete(n);
+      for (const n of names) {
+        secretValues.delete(n);
+        persistedNames.delete(n);
+      }
       changed(names);
       return names.length;
     },

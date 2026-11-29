@@ -207,12 +207,19 @@ export function createPrivileged(ctx, o) {
         putFile(p, c);
     const pathGrants = [];
     const prompts = new Map();
+    /** Provided values, and whether each is in the (fake) credential store. */
     const secretValues = new Map();
+    const persistedNames = new Set();
+    let storeAvailable = (o.secretStore ?? "available") === "available";
     const secretRequests = [];
     const grantedNames = () => granted?.secrets?.names ?? [];
-    for (const [k, v] of Object.entries(o.secrets ?? {}))
-        if (grantedNames().includes(k))
-            secretValues.set(k, v);
+    for (const [k, v] of Object.entries(o.secrets ?? {})) {
+        if (!grantedNames().includes(k))
+            continue;
+        secretValues.set(k, v);
+        if (storeAvailable)
+            persistedNames.add(k);
+    }
     let clipboard = o.clipboardText ?? "";
     let focused = true;
     const openedUrls = [];
@@ -980,7 +987,7 @@ export function createPrivileged(ctx, o) {
                 ctx.daemon(3, "secrets");
                 const secrets = grantedNames().map((name) => {
                     const b = effectiveBinding(granted, name);
-                    return { name, provided: secretValues.has(name), origins: b.origins, commands: b.commands };
+                    return { name, provided: secretValues.has(name), persisted: persistedNames.has(name), origins: b.origins, commands: b.commands };
                 });
                 return { secrets };
             },
@@ -1086,15 +1093,32 @@ export function createPrivileged(ctx, o) {
             }
             const had = secretValues.has(name);
             secretValues.set(name, value);
+            if (storeAvailable)
+                persistedNames.add(name);
+            else
+                persistedNames.delete(name);
             const i = secretRequests.findIndex((r) => r.name === name);
             if (i >= 0)
                 secretRequests.splice(i, 1);
             changed(had ? [] : [name]);
+            return { provided: true, persisted: storeAvailable };
+        },
+        setSecretStoreAvailable(available) {
+            storeAvailable = available;
+        },
+        loseSecret(name) {
+            if (!secretValues.delete(name))
+                return false;
+            persistedNames.delete(name);
+            changed([name]);
+            return true;
         },
         forgetSecret(name) {
             const names = name === undefined ? [...secretValues.keys()] : secretValues.has(name) ? [name] : [];
-            for (const n of names)
+            for (const n of names) {
                 secretValues.delete(n);
+                persistedNames.delete(n);
+            }
             changed(names);
             return names.length;
         },

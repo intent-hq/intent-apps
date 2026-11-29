@@ -74,7 +74,10 @@ The mock bridge implements `network`, `exec`, `fs`, `clipboard`, `secrets`, `os`
 `user-denied`, `process-killed`). It **never** does real network, process or file
 access: answers come from the `fetch`, `exec` and `pick` options and an in-memory file
 system (`files`). Without a handler a call fails like a dead network
-(`network-error`) or a missing program (`command-not-found`). `mock.provideSecret`,
+(`network-error`) or a missing program (`command-not-found`). Secrets are persisted in a fake credential
+store by default (`persisted: true`); `secretStore: "unavailable"` gives the
+memory-only fallback, and `mock.loseSecret(name)` acts as an item the store can no
+longer read. `mock.provideSecret`,
 `mock.respondPermission`, `mock.clickTray` and the other controls act as the user or
 the host.
 

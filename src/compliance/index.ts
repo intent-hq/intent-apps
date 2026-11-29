@@ -657,8 +657,10 @@ function addPrivilegedChecks(
     const g = await granted();
     eq(r.secrets.map((x) => x.name).sort(), [...(g.secrets?.names ?? [])].sort(), "names");
     for (const x of r.secrets) {
-      eq(Object.keys(x).sort(), ["commands", "name", "origins", "provided"], "row keys");
-      assert(typeof x.provided === "boolean" && Array.isArray(x.origins) && Array.isArray(x.commands), "row types");
+      eq(Object.keys(x).sort(), ["commands", "name", "origins", "persisted", "provided"], "row keys");
+      assert(typeof x.provided === "boolean" && typeof x.persisted === "boolean", "provided and persisted are booleans");
+      assert(!x.persisted || x.provided, `${x.name}: persisted without a value`);
+      assert(Array.isArray(x.origins) && Array.isArray(x.commands), "row types");
     }
   });
   check("secrets.request of a name that is not granted is secret-not-bound", async () => {

@@ -268,20 +268,40 @@ test("secrets: list, request, provide and forget; values never leave the mock", 
   b.on("secrets-changed", (d) => changed.push(d.names));
   const l = await b.secrets.list();
   assert.deepEqual(l.secrets, [
-    { name: "GITHUB_TOKEN", provided: false, origins: ["https://api.github.com"], commands: ["git"] },
-    { name: "OTHER", provided: false, origins: ["https://api.github.com", "https://*.example.com"], commands: ["git"] },
+    { name: "GITHUB_TOKEN", provided: false, persisted: false, origins: ["https://api.github.com"], commands: ["git"] },
+    { name: "OTHER", provided: false, persisted: false, origins: ["https://api.github.com", "https://*.example.com"], commands: ["git"] },
   ]);
   assert.equal((await denied(b.secrets.request("NOPE"))).code, "secret-not-bound");
   const r1 = await b.secrets.request("GITHUB_TOKEN", { reason: "Read your repos" });
   assert.equal(r1.provided, false);
   assert.equal((await b.secrets.request("GITHUB_TOKEN")).requestId, r1.requestId, "one pending request per name");
   assert.deepEqual(b.mock.secretRequests.map((x) => [x.name, x.reason]), [["GITHUB_TOKEN", "Read your repos"]]);
-  b.mock.provideSecret("GITHUB_TOKEN", "v");
+  assert.deepEqual(b.mock.provideSecret("GITHUB_TOKEN", "v"), { provided: true, persisted: true });
   assert.deepEqual(changed, [["GITHUB_TOKEN"]]);
+  assert.equal((await b.secrets.list()).secrets[0].persisted, true);
   assert.deepEqual(await b.secrets.request("GITHUB_TOKEN"), { provided: true, requestId: null });
   assert.ok(!JSON.stringify(await b.secrets.list()).includes('"v"'));
   assert.equal(b.mock.forgetSecret(), 1);
   assert.deepEqual(changed, [["GITHUB_TOKEN"], ["GITHUB_TOKEN"]]);
+});
+
+test("secrets: an unavailable credential store keeps values in memory; a lost value is secret-missing", async () => {
+  const b = bridge({ secretStore: "unavailable" });
+  assert.deepEqual(b.mock.provideSecret("GITHUB_TOKEN", "tok"), { provided: true, persisted: false });
+  const row = (await b.secrets.list()).secrets.find((s) => s.name === "GITHUB_TOKEN");
+  assert.deepEqual([row.provided, row.persisted], [true, false]);
+  b.mock.setSecretStoreAvailable(true);
+  assert.deepEqual(b.mock.provideSecret("GITHUB_TOKEN", "tok2"), { provided: true, persisted: true });
+  await b.network.fetch({ url: "https://api.github.com/", secretHeaders: { Authorization: "Bearer {{GITHUB_TOKEN}}" } });
+  const changed = [];
+  b.on("secrets-changed", (d) => changed.push(d.names));
+  assert.equal(b.mock.loseSecret("GITHUB_TOKEN"), true);
+  assert.deepEqual(changed, [["GITHUB_TOKEN"]]);
+  const lost = (await b.secrets.list()).secrets.find((s) => s.name === "GITHUB_TOKEN");
+  assert.deepEqual([lost.provided, lost.persisted], [false, false]);
+  const e = await denied(b.network.fetch({ url: "https://api.github.com/", secretHeaders: { Authorization: "Bearer {{GITHUB_TOKEN}}" } }));
+  assert.deepEqual([e.code, e.data.name], ["secret-missing", "GITHUB_TOKEN"]);
+  assert.equal(createMockBridge({ manifest, secrets: { OTHER: "v" } }).mock.loseSecret("GITHUB_TOKEN"), false);
 });
 
 test("clipboard, openExternal and tray (host-local)", async () => {

@@ -492,6 +492,12 @@ export interface PickFilesOptions {
 export interface AppSecretInfo {
   name: string;
   provided: boolean;
+  /**
+   * True when the value is in the OS credential store of the daemon host (it
+   * survives a daemon restart). False when there is no value, or the store was
+   * unavailable and the value is in memory only.
+   */
+  persisted: boolean;
   /** The effective bindings. */
   origins: string[];
   commands: string[];

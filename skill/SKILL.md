@@ -118,6 +118,13 @@ Intent computes a risk tier from the scopes and shows it in the approval dialog:
 | `scoped` | A level 3 feature, or `openExternal` with `mailto` |
 | `critical` | A critical flag: `network-any-origin` (`"*"`), `network-private` (`allowPrivateNet`), `exec-any-command` (`"*"`), `exec-shell` (`allowShell`), `exec-cwd-any` (`cwdMode: "any"`), `fs-write-broad` (write to home, a parent of home or `/`), `fs-sensitive` (`~/.ssh`, `~/.aws`, `~/.gnupg` and other credential folders) |
 
+Secret values: the user types them in Intent's own UI, never in the app. Intent keeps
+them in the OS credential store of the daemon host (macOS Keychain, Windows Credential
+Manager, Linux Secret Service), so they survive a restart (`persisted: true`). When no
+store is available (often on a remote daemon), the value stays in memory until the daemon
+restarts (`persisted: false`). If Intent can no longer read a value, `provided` turns
+false and calls are `secret-missing`: ask with `secrets.request` again.
+
 `intent-apps validate <dir>` prints the tier as `risk`. A critical app needs an extra
 acknowledgement from the user, and with `exec-any-command` or `exec-shell` Intent asks
 the user before each command by default. Avoid the critical flags.
@@ -168,7 +175,7 @@ const picked = await intent.fs.pickDirectory({ access: "read" }); // { path } or
 const text = await intent.fs.readText(`${picked.path}/README.md`); // SDK helper over fs.read
 await intent.fs.writeText(`${outDir}/report.txt`, text);         // SDK helper over fs.write (fsWrite)
 const { entries } = await intent.fs.list(picked.path);            // also fs.stat, fs.mkdir, fs.delete
-const { secrets } = await intent.secrets.list();                  // names and provided state, never values
+const { secrets } = await intent.secrets.list();                  // name, provided, persisted, bindings; never a value
 await intent.secrets.request("GITHUB_TOKEN", { reason: "Read your repositories" }); // Intent asks the user
 const pasted = await intent.clipboard.readText();                 // clipboardRead, only while focused
 ```
@@ -186,7 +193,7 @@ Level 3 calls can also reject with these codes. Show the user what to do:
 | `private-network-blocked` (`data.address`) | The host resolves to a loopback, private or link-local address | Use a public host, or ask for `allowPrivateNet` |
 | `path-outside-root` (`data.reason`, `data.path`) | `outside-root`: no granted folder has the path. `blocked`: Intent protects it | Ask the user to pick the folder again |
 | `secret-not-bound` (`data.name`) | The secret is not granted, or not bound to this origin or command | Fix the manifest bindings |
-| `secret-missing` (`data.name`) | The user has not given a value yet | Call `secrets.request(name)` and wait for `secrets-changed` |
+| `secret-missing` (`data.name`) | The user has not given a value yet, or Intent can no longer read it | Call `secrets.request(name)` and wait for `secrets-changed` |
 | `user-denied` | The user denied (or did not answer) the command prompt | Stop; do not retry in a loop |
 | `process-killed` | The session ended while the command ran | Nothing; the window closes |
 | `command-not-found` (`data.command`) | The program is not on the `PATH` | Tell the user to install it |
@@ -228,6 +235,7 @@ const intent = connect({ mockOptions: {
   fetch: (req) => ({ status: 200, body: "{}" }),        // fake HTTP answers
   exec: (req) => ({ exitCode: 0, stdout: "ok\n" }),     // fake process answers
   secrets: { GITHUB_TOKEN: "test-value" },              // provided values
+  secretStore: "available",                             // or "unavailable": persisted false
   promptAnswer: "allow",                                // or "deny", "manual"
 } });
 ```
