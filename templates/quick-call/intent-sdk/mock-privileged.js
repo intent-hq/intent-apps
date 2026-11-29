@@ -476,7 +476,13 @@ export function createPrivileged(ctx, o) {
                         detail: "mock bridge has no fetch handler",
                     });
                 }
-                const sendHeaders = { "user-agent": `IntentApp/${ctx.appId}`, ...headers, ...filled };
+                // intentd sets Accept-Encoding itself (an app value is replaced).
+                const sendHeaders = {
+                    "user-agent": `IntentApp/${ctx.appId}`,
+                    ...headers,
+                    ...filled,
+                    "accept-encoding": "gzip, deflate",
+                };
                 const res = await o.fetch({ url: cur.href, method, headers: sendHeaders, body }, ac.signal);
                 if (ctx.ended())
                     throw new IntentError("disconnected", "The app session ended");
@@ -487,6 +493,10 @@ export function createPrivileged(ctx, o) {
                     const prev = resHeaders[name];
                     const sep = name === "set-cookie" ? "\n" : ", ";
                     resHeaders[name] = prev === undefined ? vals.join(sep) : prev + sep + vals.join(sep);
+                }
+                const enc = resHeaders["content-encoding"];
+                if (enc !== undefined && !/^\s*(gzip|deflate|identity)\s*$/i.test(enc)) {
+                    throw new IntentError("network-error", `unsupported content encoding ${enc}`, { detail: `unsupported content encoding ${enc}` });
                 }
                 const loc = resHeaders.location;
                 if ([301, 302, 303, 307, 308].includes(res.status) && loc !== undefined) {
@@ -931,6 +941,8 @@ export function createPrivileged(ctx, o) {
                     throw invalidParams('access must be "read" or "write"');
                 }
                 ctx.host(3, access === "read" ? "fsRead" : "fsWrite");
+                if (o.remoteLibrary === true)
+                    throw new IntentError("not-supported", "The native picker is not available for a remote app library");
                 if (!hasUserPick(access))
                     throw scopeDenied(`the manifest fs.${access} list has no $USER_PICK`);
                 const title = pickerTitle(opts?.title);
@@ -949,6 +961,8 @@ export function createPrivileged(ctx, o) {
                 ctx.host(3, "fsRead");
                 if (opts !== undefined && !isPlain(opts))
                     throw invalidParams("options must be an object");
+                if (o.remoteLibrary === true)
+                    throw new IntentError("not-supported", "The native picker is not available for a remote app library");
                 if (!hasUserPick("read"))
                     throw scopeDenied("the manifest fs.read list has no $USER_PICK");
                 const multiple = opts?.multiple ?? false;
@@ -960,9 +974,13 @@ export function createPrivileged(ctx, o) {
                     throw new IntentError("disconnected", "The app session ended");
                 if (r === null)
                     return null;
-                const list = (Array.isArray(r) ? r : [r]).slice(0, multiple ? LIMITS.fs.maxPickedFiles : 1);
+                const list = (Array.isArray(r) ? r : [r]).slice(0, multiple ? undefined : 1);
                 if (list.length === 0)
                     return null;
+                if (list.length > LIMITS.fs.maxPickedFiles)
+                    throw invalidParams("more than 64 picked files; nothing was granted");
+                if (pathGrants.length + list.length > LIMITS.fs.maxGrantsPerSession)
+                    throw invalidParams("at most 64 path grants per session");
                 return { paths: list.map((x) => addGrant(x, "read")) };
             },
         },
@@ -1013,6 +1031,7 @@ export function createPrivileged(ctx, o) {
                 }
                 const r = { requestId: `asec_${ctx.now()}_${++seq}`, name, reason };
                 secretRequests.push(r);
+                changed([name]);
                 return { provided: false, requestId: r.requestId };
             },
         },
@@ -1092,6 +1111,7 @@ export function createPrivileged(ctx, o) {
                 throw invalidParams("value must be 1–8192 UTF-8 bytes without NUL");
             }
             const had = secretValues.has(name);
+            const wasPersisted = persistedNames.has(name);
             secretValues.set(name, value);
             if (storeAvailable)
                 persistedNames.add(name);
@@ -1100,8 +1120,17 @@ export function createPrivileged(ctx, o) {
             const i = secretRequests.findIndex((r) => r.name === name);
             if (i >= 0)
                 secretRequests.splice(i, 1);
-            changed(had ? [] : [name]);
+            // app:secrets-changed when provided, persisted or requestId changed.
+            changed(!had || wasPersisted !== storeAvailable || i >= 0 ? [name] : []);
             return { provided: true, persisted: storeAvailable };
+        },
+        dismissSecretRequest(requestId) {
+            const i = secretRequests.findIndex((r) => r.requestId === requestId);
+            if (i < 0)
+                return false;
+            const [r] = secretRequests.splice(i, 1);
+            changed([r.name]);
+            return true;
         },
         setSecretStoreAvailable(available) {
             storeAvailable = available;

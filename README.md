@@ -77,7 +77,8 @@ system (`files`). Without a handler a call fails like a dead network
 (`network-error`) or a missing program (`command-not-found`). Secrets are persisted in a fake credential
 store by default (`persisted: true`); `secretStore: "unavailable"` gives the
 memory-only fallback, and `mock.loseSecret(name)` acts as an item the store can no
-longer read. `mock.provideSecret`,
+longer read. `mock.dismissSecretRequest(id)` closes a secret input without a value,
+and `remoteLibrary: true` makes the pickers reject with `not-supported`. `mock.provideSecret`,
 `mock.respondPermission`, `mock.clickTray` and the other controls act as the user or
 the host.
 

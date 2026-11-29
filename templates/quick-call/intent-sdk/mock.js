@@ -4,7 +4,7 @@ import { validateManifest } from "./manifest.js";
 import { createPrivileged } from "./mock-privileged.js";
 import { defaultExecutionPolicy } from "./risk.js";
 import { charCount, compareUtf8, CONTROL_RE, trimWhiteSpace, utf8Length } from "./paths.js";
-import { BRIDGE_EVENTS, BRIDGE_VERSION, LEVEL2_FEATURES, LIMITS, SCOPED_FEATURES, USER_PICK, } from "./types.js";
+import { BRIDGE_EVENTS, BRIDGE_VERSION, LEVEL2_FEATURES, LIMITS, SCOPED_FEATURES, SHELL_BINDING, USER_PICK, } from "./types.js";
 export const MOCK_PROVIDERS = {
     defaultProvider: "mock",
     providers: [
@@ -42,6 +42,11 @@ function grantAll(requested, home) {
             g.fs.read = read;
         if (write !== undefined)
             g.fs.write = write;
+    }
+    // "$SHELL" stays in a binding only when allowShell is granted.
+    if (g.secrets?.bindings !== undefined && g.exec?.allowShell !== true) {
+        for (const b of Object.values(g.secrets.bindings))
+            b.commands = b.commands.filter((c) => c !== SHELL_BINDING);
     }
     return g;
 }

@@ -172,6 +172,7 @@ const res = await intent.network.fetch({
 const run = await intent.exec.run({ command: "git", args: ["status", "--short"], cwd: folder });
 // { exitCode, signal, stdout, stderr, timedOut, truncated, durationMs }; a non-zero exit is not a rejection
 const picked = await intent.fs.pickDirectory({ access: "read" }); // { path } or null; needs "$USER_PICK"
+// The pickers reject with not-supported when the app library is on another machine: fall back to "~/" entries.
 const text = await intent.fs.readText(`${picked.path}/README.md`); // SDK helper over fs.read
 await intent.fs.writeText(`${outDir}/report.txt`, text);         // SDK helper over fs.write (fsWrite)
 const { entries } = await intent.fs.list(picked.path);            // also fs.stat, fs.mkdir, fs.delete
@@ -199,6 +200,7 @@ Level 3 calls can also reject with these codes. Show the user what to do:
 | `command-not-found` (`data.command`) | The program is not on the `PATH` | Tell the user to install it |
 | `network-error` (`data.detail`) | DNS, connect, TLS or too many redirects | Retry later |
 | `file-not-found`, `file-exists` | File system state | Normal handling |
+| `not-supported` (from a picker) | The app library is on a daemon of another machine, so there is no native picker | Use literal `~/…` scope entries, or explain it |
 
 ## 5. Stay inside the sandbox
 

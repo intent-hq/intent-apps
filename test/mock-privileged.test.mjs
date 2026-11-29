@@ -276,13 +276,43 @@ test("secrets: list, request, provide and forget; values never leave the mock", 
   assert.equal(r1.provided, false);
   assert.equal((await b.secrets.request("GITHUB_TOKEN")).requestId, r1.requestId, "one pending request per name");
   assert.deepEqual(b.mock.secretRequests.map((x) => [x.name, x.reason]), [["GITHUB_TOKEN", "Read your repos"]]);
+  assert.deepEqual(changed, [["GITHUB_TOKEN"]], "a new request publishes secrets-changed");
   assert.deepEqual(b.mock.provideSecret("GITHUB_TOKEN", "v"), { provided: true, persisted: true });
-  assert.deepEqual(changed, [["GITHUB_TOKEN"]]);
+  assert.deepEqual(changed, [["GITHUB_TOKEN"], ["GITHUB_TOKEN"]]);
   assert.equal((await b.secrets.list()).secrets[0].persisted, true);
   assert.deepEqual(await b.secrets.request("GITHUB_TOKEN"), { provided: true, requestId: null });
   assert.ok(!JSON.stringify(await b.secrets.list()).includes('"v"'));
   assert.equal(b.mock.forgetSecret(), 1);
-  assert.deepEqual(changed, [["GITHUB_TOKEN"], ["GITHUB_TOKEN"]]);
+  assert.deepEqual(changed, [["GITHUB_TOKEN"], ["GITHUB_TOKEN"], ["GITHUB_TOKEN"]]);
+});
+
+test("secrets-changed: published when provided, persisted or requestId changes, not for a same-place re-provide", async () => {
+  const b = bridge();
+  const changed = [];
+  b.on("secrets-changed", (d) => changed.push(d.names));
+  b.mock.provideSecret("GITHUB_TOKEN", "a");
+  assert.deepEqual(changed, [["GITHUB_TOKEN"]], "provided false -> true");
+  b.mock.provideSecret("GITHUB_TOKEN", "b");
+  assert.deepEqual(changed, [["GITHUB_TOKEN"]], "same provided and persisted, no request: nothing changed");
+  b.mock.setSecretStoreAvailable(false);
+  assert.deepEqual(b.mock.provideSecret("GITHUB_TOKEN", "c"), { provided: true, persisted: false });
+  assert.deepEqual(changed, [["GITHUB_TOKEN"], ["GITHUB_TOKEN"]], "store -> memory publishes");
+  b.mock.setSecretStoreAvailable(true);
+  b.mock.provideSecret("GITHUB_TOKEN", "d");
+  assert.deepEqual(changed.length, 3, "memory -> store publishes");
+  // Dismiss ends a pending request and publishes; a later request creates a new one.
+  const r1 = await b.secrets.request("OTHER");
+  assert.equal(changed.length, 4);
+  assert.equal(b.mock.dismissSecretRequest(r1.requestId), true);
+  assert.deepEqual(changed[4], ["OTHER"]);
+  assert.equal(b.mock.dismissSecretRequest(r1.requestId), false, "an ended request");
+  const r2 = await b.secrets.request("OTHER");
+  assert.notEqual(r2.requestId, r1.requestId);
+  // A provide that ends a pending request publishes even when provided and persisted stay the same.
+  b.mock.provideSecret("OTHER", "x");
+  const n = changed.length;
+  await b.secrets.request("GITHUB_TOKEN"); // provided: answers at once, no request
+  assert.equal(changed.length, n);
 });
 
 test("secrets: an unavailable credential store keeps values in memory; a lost value is secret-missing", async () => {
@@ -394,4 +424,35 @@ test("compliance catches a bridge that lets an out-of-scope call through", async
   const failed = results.filter((r) => r.status === "fail").map((r) => r.name);
   assert.ok(failed.includes("os.openExternal refuses schemes outside the grant with scope-denied"), failed.join("\n"));
   assert.ok(failed.includes("fs calls refuse a path outside every root with path-outside-root"), failed.join("\n"));
+});
+
+test("contract updates: pickFiles over 64, remote library pickers, Accept-Encoding, $SHELL bindings", async () => {
+  const many = Array.from({ length: 65 }, (_, i) => `/data/f${i}`);
+  const b = bridge({ pick: () => many });
+  const e = await denied(b.fs.pickFiles({ multiple: true }));
+  assert.equal(e.code, "invalid-params");
+  assert.equal(b.mock.pathGrants.length, 0, "a refused pick grants nothing");
+  const remote = bridge({ remoteLibrary: true, pick: () => "/data" });
+  assert.equal((await denied(remote.fs.pickDirectory())).code, "not-supported");
+  assert.equal((await denied(remote.fs.pickFiles())).code, "not-supported");
+  assert.equal((await denied(createMockBridge({ level: 2, remoteLibrary: true }).fs.pickDirectory())).code, "forbidden", "the feature check runs first");
+
+  let sent;
+  const enc = bridge({
+    fetch: (req) => {
+      sent = req.headers;
+      return req.url.endsWith("/br") ? { status: 200, headers: { "Content-Encoding": "br" }, body: "x" } : { status: 200, body: "ok" };
+    },
+  });
+  await enc.network.fetch({ url: "https://api.github.com/", headers: { "Accept-Encoding": "br" } });
+  assert.equal(sent["accept-encoding"], "gzip, deflate", "intentd replaces an app Accept-Encoding");
+  assert.equal((await denied(enc.network.fetch({ url: "https://api.github.com/br" }))).code, "network-error");
+
+  const shellManifest = structuredClone(manifest);
+  shellManifest.permissions.scopes.secrets.bindings.GITHUB_TOKEN.commands = ["git", "$SHELL"];
+  const noShell = await createMockBridge({ manifest: shellManifest }).app.info();
+  assert.deepEqual(noShell.grantedScopes.secrets.bindings.GITHUB_TOKEN.commands, ["git"], "$SHELL needs a granted allowShell");
+  shellManifest.permissions.scopes.exec.allowShell = true;
+  const withShell = await createMockBridge({ manifest: shellManifest }).app.info();
+  assert.deepEqual(withShell.grantedScopes.secrets.bindings.GITHUB_TOKEN.commands, ["git", "$SHELL"]);
 });
