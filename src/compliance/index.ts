@@ -265,7 +265,13 @@ export async function runCompliance(bridge: IntentBridge, opts: ComplianceOption
     assert(r.defaultProvider === null || typeof r.defaultProvider === "string", "defaultProvider");
     assert(Array.isArray(r.providers), "providers");
     for (const p of r.providers) {
-      eq(Object.keys(p).sort(), ["available", "defaultModel", "displayName", "models", "providerId", "reason"], "provider keys");
+      // `webTools` is optional: older hosts omit it.
+      eq(
+        Object.keys(p).filter((k) => k !== "webTools").sort(),
+        ["available", "defaultModel", "displayName", "models", "providerId", "reason"],
+        "provider keys",
+      );
+      assert(p.webTools === undefined || typeof p.webTools === "boolean", "webTools");
       assert(typeof p.providerId === "string" && typeof p.displayName === "string", "provider ids");
       assert(typeof p.available === "boolean", "available");
       assert(p.reason === null || typeof p.reason === "string", "reason");
