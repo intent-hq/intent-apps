@@ -111,6 +111,37 @@ test("models.complete: defaults, echo, unavailable and timeout", async () => {
   assert.equal((await codeOf(none.models.complete({ prompt: "hi" }))).code, "unavailable");
 });
 
+test("models.complete: web tools", async () => {
+  const b = createMockBridge({
+    complete: (req) =>
+      req.tools?.includes("web") ? { text: "found", toolUses: [{ name: "WebSearch", title: "intent apps" }] } : "plain",
+  });
+  const listed = await b.models.list();
+  assert.equal(listed.providers.find((p) => p.providerId === "mock").webTools, true);
+  const web = await b.models.complete({ prompt: "news?", tools: ["web"] });
+  assert.deepEqual(web, {
+    text: "found",
+    provider: "mock",
+    model: "mock-echo",
+    tools: ["web"],
+    toolUses: [{ name: "WebSearch", title: "intent apps" }],
+  });
+  const none = await b.models.complete({ prompt: "hi", tools: [] });
+  assert.deepEqual([none.tools, none.toolUses], [[], []]);
+  const plain = await b.models.complete({ prompt: "hi" });
+  assert.deepEqual(plain, { text: "plain", provider: "mock", model: "mock-echo" });
+  for (const tools of ["web", ["shell"], [1]]) {
+    assert.equal((await codeOf(b.models.complete({ prompt: "hi", tools }))).code, "invalid-params");
+  }
+  const noWeb = createMockBridge({
+    models: {
+      defaultProvider: "p",
+      providers: [{ providerId: "p", displayName: "P", available: true, reason: null, defaultModel: "m", models: [] }],
+    },
+  });
+  assert.deepEqual((await noWeb.models.complete({ prompt: "hi", tools: ["web"] })).tools, []);
+});
+
 test("in-flight limit: the third concurrent call is rate-limited", async () => {
   const b = createMockBridge({ complete: () => new Promise((r) => setTimeout(() => r("ok"), 30)) });
   const settled = await Promise.allSettled([1, 2, 3].map(() => b.models.complete({ prompt: "x" })));
