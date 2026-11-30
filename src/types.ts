@@ -343,6 +343,22 @@ export interface AppModelProvider {
   reason: string | null;
   defaultModel: string | null;
   models: AppModel[];
+  /**
+   * `models.complete` with `tools: ["web"]` can use web search and web fetch on
+   * this provider. Missing (older Intent versions) means `false`.
+   */
+  webTools?: boolean;
+}
+
+/** A tool group `models.complete` can enable. `"web"`: web search and web fetch only. */
+export type CompleteTool = "web";
+
+/** One tool call of a `models.complete` turn. */
+export interface CompleteToolUse {
+  /** The provider's tool name, such as `"WebSearch"` or `"WebFetch"`, when known. */
+  name: string | null;
+  /** The provider's display text for the call, such as the query or the URL. */
+  title: string;
 }
 
 export interface ModelsListResult {
@@ -357,12 +373,22 @@ export interface CompleteRequest {
   model?: string;
   reasoningEffort?: string;
   timeoutMs?: number;
+  /**
+   * Tools the model may use. Only `"web"` exists: web search and web fetch, no
+   * file, shell or edit tools. A provider without `webTools` answers without
+   * them. When tools run, the default timeout is 240000 ms.
+   */
+  tools?: CompleteTool[];
 }
 
 export interface CompleteResult {
   text: string;
   provider: string;
   model: string;
+  /** Sent only when the request had `tools`: the tool groups the call could use (`[]` when the provider has none). */
+  tools?: CompleteTool[];
+  /** Sent only when the request had `tools`: the tool calls of the turn, in order. */
+  toolUses?: CompleteToolUse[];
 }
 
 export interface StorageListOptions {

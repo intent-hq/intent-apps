@@ -14,6 +14,7 @@ export {
   MOCK_PROVIDERS,
   type MockBridge,
   type MockBridgeOptions,
+  type MockCompleteReply,
   type MockControls,
   type MockStorageBackend,
 } from "./mock.js";

@@ -17,6 +17,7 @@ import {
   type BridgeEventType,
   type CompleteRequest,
   type CompleteResult,
+  type CompleteToolUse,
   type ExecutionPolicy,
   type Feature,
   type GrantedScopes,
@@ -84,13 +85,14 @@ export interface MockBridgeOptions extends PrivilegedOptions {
   /** The `app.models.list` answer. Default: one "mock" provider with an echo model. */
   models?: ModelsListResult;
   /**
-   * Answer a model call. Default: echo the prompt. Return a string, or
-   * `{ available: false, reason }` to act like a closed provider gate.
+   * Answer a model call. Default: echo the prompt. Return a string, a
+   * `{ text, toolUses }` reply (tool calls to report when the request has
+   * `tools`), or `{ available: false, reason }` to act like a closed provider gate.
    */
   complete?: (
     req: Required<Pick<CompleteRequest, "prompt">> & CompleteRequest & { provider: string; model: string },
     signal: AbortSignal,
-  ) => Promise<string | { available: false; reason: string }> | string | { available: false; reason: string };
+  ) => Promise<MockCompleteReply> | MockCompleteReply;
   /** Called after a notification passes validation. Default: `console.info`. */
   onNotify?: (n: NotificationRequest & { notificationId: string }) => void;
   /** Called when the app closes its window. */
@@ -100,6 +102,12 @@ export interface MockBridgeOptions extends PrivilegedOptions {
   /** Shortcuts that the "OS" holds already (register rejects `shortcut-unavailable`). */
   takenShortcuts?: string[];
 }
+
+/** What a mock `complete` callback returns. */
+export type MockCompleteReply =
+  | string
+  | { text: string; toolUses?: CompleteToolUse[] }
+  | { available: false; reason: string };
 
 /** Test controls of the mock: what the host or the daemon would do. */
 export interface MockControls extends PrivilegedControls {
@@ -130,6 +138,7 @@ export const MOCK_PROVIDERS: ModelsListResult = {
         { id: "mock-echo", displayName: "Mock echo" },
         { id: "mock-upper", displayName: "Mock upper case" },
       ],
+      webTools: true,
     },
     {
       providerId: "mock-offline",
@@ -489,6 +498,9 @@ export function createMockBridge(options: MockBridgeOptions = {}): MockBridge {
         }
         if (req.provider !== undefined && typeof req.provider !== "string") throw invalidParams("provider must be a string");
         if (req.model !== undefined && typeof req.model !== "string") throw invalidParams("model must be a string");
+        if (req.tools !== undefined && (!Array.isArray(req.tools) || !req.tools.every((t) => t === "web"))) {
+          throw invalidParams('tools must be an array of tool names ("web")');
+        }
         const providerId = req.provider ?? models.defaultProvider;
         if (providerId === null) {
           throw new IntentError("unavailable", "No model provider is available");
@@ -524,8 +536,19 @@ export function createMockBridge(options: MockBridgeOptions = {}): MockBridge {
           });
           const out = await Promise.race([call, timeout]);
           if (ended !== null) throw new IntentError("disconnected", "The app session ended");
-          if (typeof out !== "string") throw new IntentError("unavailable", out.reason);
-          return { text: out, provider: providerId, model: modelId };
+          if (typeof out !== "string" && "available" in out) {
+            throw new IntentError("unavailable", out.reason);
+          }
+          const result: CompleteResult = {
+            text: typeof out === "string" ? out : out.text,
+            provider: providerId,
+            model: modelId,
+          };
+          if (req.tools !== undefined) {
+            result.tools = req.tools.includes("web") && provider.webTools === true ? ["web"] : [];
+            result.toolUses = typeof out === "string" ? [] : out.toolUses ?? [];
+          }
+          return result;
         } finally {
           clearTimeout(timer);
           inFlight.delete(ac);
