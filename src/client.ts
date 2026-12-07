@@ -114,6 +114,7 @@ export function wrapBridge(bridge: IntentBridge, isMock = false): IntentClient {
     storage: g("storage"),
     notifications: g("notifications"),
     models: g("models"),
+    workspaces: g("workspaces"),
     window: g("window"),
     shortcuts: g("shortcuts"),
     network: g("network"),

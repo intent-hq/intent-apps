@@ -17,6 +17,7 @@ for (const c of cases) {
     if (c.files) opts.files = c.files;
     if (c.install !== undefined) opts.install = c.install;
     if (c.privileged !== undefined) opts.privileged = c.privileged;
+    if (c.workspaceRead !== undefined) opts.workspaceRead = c.workspaceRead;
     const r = validateManifest(input, opts);
     if (c.valid) {
       assert.equal(r.ok, true, JSON.stringify(r.error));

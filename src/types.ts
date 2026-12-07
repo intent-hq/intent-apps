@@ -14,10 +14,11 @@ export const SIGNATURE_VERSION = 1 as const;
 export const APP_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; base-uri 'none'; form-action 'none'";
 
-/** Level 2 features. The last three are M3 (`intentAppsPrivileged: 1`). */
+/** Level 2 features. `workspaceRead` is M2 (`intentAppsWorkspaceRead: 1`); the last three are M3 (`intentAppsPrivileged: 1`). */
 export const LEVEL2_FEATURES = [
   "notifications",
   "models",
+  "workspaceRead",
   "globalShortcuts",
   "alwaysOnTop",
   "clipboardWrite",
@@ -41,7 +42,7 @@ export const PRIVILEGED_FEATURES = [
 /** Features that need an explicit scope in the manifest. */
 export const SCOPED_FEATURES = ["network", "exec", "fsRead", "fsWrite", "secrets"] as const satisfies readonly Feature[];
 /** Names reserved for M2: `invalid-manifest` until a docs change defines them. */
-export const RESERVED_FEATURES = ["mcp", "workspaceRead", "agentTasks"] as const;
+export const RESERVED_FEATURES = ["mcp", "agentTasks"] as const;
 export type Level = 1 | 2 | 3;
 export type Platform = "mac" | "windows" | "linux" | "intent-os";
 
@@ -78,6 +79,13 @@ export const LIMITS = {
   },
   shortcuts: {
     maxPerApp: 10,
+  },
+  workspaces: {
+    listDefaultLimit: 50,
+    listMaxLimit: 200,
+    maxInFlight: 4,
+    perWindow: 60,
+    windowMs: 60_000,
   },
   scopes: {
     maxOrigins: 64,
@@ -408,6 +416,37 @@ export interface NotificationRequest {
   tag?: string;
 }
 
+export type AppWorkspaceStatus = "Active" | "Inactive" | "Archived" | "Retired";
+
+/** Live read-only workspace metadata returned by `intent.workspaces.*` (M2 `workspaceRead`). */
+export interface AppWorkspace {
+  id: string;
+  title: string;
+  hasTitle: boolean;
+  status: AppWorkspaceStatus;
+  archived: boolean;
+  statusMessage: string | null;
+  branch: string;
+  repositoryName: string | null;
+  worktreePath: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastActivity: string | null;
+  tags: string[];
+}
+
+export interface WorkspacesListOptions {
+  includeArchived?: boolean;
+  includeRetired?: boolean;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface WorkspacesListResult {
+  workspaces: AppWorkspace[];
+  nextCursor: string | null;
+}
+
 export type SessionEndReason = "closed" | "revoked" | "uninstalled" | "updated" | "disconnected";
 
 /** `intent.network.fetch` request (`app.network.fetch` params). */
@@ -575,6 +614,11 @@ export interface IntentBridge {
     list(): Promise<ModelsListResult>;
     complete(req: CompleteRequest): Promise<CompleteResult>;
   };
+  // M2 (intentAppsWorkspaceRead: 1)
+  workspaces: {
+    list(opts?: WorkspacesListOptions): Promise<WorkspacesListResult>;
+    get(workspaceId: string): Promise<AppWorkspace>;
+  };
   window: { setAlwaysOnTop(on: boolean): Promise<void>; close(): Promise<void> };
   shortcuts: {
     register(accelerator: string): Promise<void>;
@@ -615,6 +659,8 @@ export const BRIDGE_CALLS = [
   "notifications.show",
   "models.list",
   "models.complete",
+  "workspaces.list",
+  "workspaces.get",
   "window.setAlwaysOnTop",
   "window.close",
   "shortcuts.register",

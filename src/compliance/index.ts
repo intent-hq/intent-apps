@@ -216,6 +216,8 @@ export async function runCompliance(bridge: IntentBridge, opts: ComplianceOption
   const daemonGated: [string, Feature, () => Promise<unknown>][] = [
     ["notifications.show (empty title)", "notifications", () => bridge.notifications.show({ title: "" })],
     ["models.list", "models", () => bridge.models.list()],
+    ["workspaces.list", "workspaceRead", () => bridge.workspaces.list()],
+    ["workspaces.get", "workspaceRead", () => bridge.workspaces.get("any-workspace-id")],
   ];
   for (const [name, feature, call] of daemonGated) {
     check(`${name} is refused without ${feature}`, async () => {
@@ -318,6 +320,86 @@ export async function runCompliance(bridge: IntentBridge, opts: ComplianceOption
     eq(Object.keys(r).sort(), ["model", "provider", "text"], "keys");
     eq(r.provider, p.providerId, "provider echo");
     assert(typeof r.text === "string" && typeof r.model === "string", "types");
+  });
+
+  check("workspaces.list returns AppWorkspace rows and validates params", async () => {
+    if (!has("workspaceRead")) throw new Skip("workspaceRead not approved");
+    const checkWorkspace = (w: Record<string, unknown>, label: string): void => {
+      eq(
+        Object.keys(w).sort(),
+        [
+          "archived",
+          "branch",
+          "createdAt",
+          "hasTitle",
+          "id",
+          "lastActivity",
+          "repositoryName",
+          "status",
+          "statusMessage",
+          "tags",
+          "title",
+          "updatedAt",
+          "worktreePath",
+        ],
+        `${label} keys`,
+      );
+      assert(typeof w.id === "string" && w.id.length > 0, `${label} id`);
+      assert(typeof w.title === "string", `${label} title`);
+      assert(typeof w.hasTitle === "boolean", `${label} hasTitle`);
+      assert(w.status === "Active" || w.status === "Inactive" || w.status === "Archived" || w.status === "Retired", `${label} status`);
+      assert(typeof w.archived === "boolean", `${label} archived`);
+      assert(w.statusMessage === null || typeof w.statusMessage === "string", `${label} statusMessage`);
+      assert(typeof w.branch === "string", `${label} branch`);
+      assert(w.repositoryName === null || typeof w.repositoryName === "string", `${label} repositoryName`);
+      assert(w.worktreePath === null || typeof w.worktreePath === "string", `${label} worktreePath`);
+      assert(typeof w.createdAt === "string" && typeof w.updatedAt === "string", `${label} timestamps`);
+      assert(w.lastActivity === null || typeof w.lastActivity === "string", `${label} lastActivity`);
+      assert(Array.isArray(w.tags) && w.tags.every((t) => typeof t === "string"), `${label} tags`);
+    };
+    const r = await bridge.workspaces.list();
+    eq(Object.keys(r).sort(), ["nextCursor", "workspaces"], "list keys");
+    assert(Array.isArray(r.workspaces), "workspaces array");
+    assert(r.nextCursor === null || typeof r.nextCursor === "string", "nextCursor");
+    for (const w of r.workspaces) {
+      checkWorkspace(w as unknown as Record<string, unknown>, `active ${w.id}`);
+      assert(!w.archived && w.status !== "Archived" && w.status !== "Retired", "default list excludes archived and retired");
+    }
+    const all = await bridge.workspaces.list({ includeArchived: true, includeRetired: true });
+    for (const w of all.workspaces) {
+      checkWorkspace(w as unknown as Record<string, unknown>, `all ${w.id}`);
+      if (w.status === "Retired") eq(w.worktreePath, null, "retired workspace has null worktreePath");
+    }
+    const page1 = await bridge.workspaces.list({ includeArchived: true, limit: 1 });
+    assert(page1.workspaces.length <= 1, "limit 1");
+    if (page1.nextCursor !== null) {
+      await rejects(
+        () => bridge.workspaces.list({ includeArchived: false, cursor: page1.nextCursor! }),
+        "invalid-params",
+        "cursor with changed filter",
+      );
+      const page2 = await bridge.workspaces.list({ includeArchived: true, limit: 1, cursor: page1.nextCursor });
+      assert(page2.workspaces.length <= 1, "page2 limit 1");
+      if (page2.workspaces.length === 1 && page1.workspaces.length === 1) {
+        assert(page2.workspaces[0]!.id !== page1.workspaces[0]!.id, "next page advances");
+      }
+    }
+    await rejects(() => bridge.workspaces.list({ limit: 0 }), "invalid-params", "limit 0");
+    await rejects(() => bridge.workspaces.list({ limit: 201 }), "invalid-params", "limit 201");
+    await rejects(() => bridge.workspaces.list({ cursor: "not-a-valid-cursor" }), "invalid-params", "bad cursor");
+    await rejects(() => bridge.workspaces.list({ includeArchived: "yes" as unknown as boolean }), "invalid-params", "bad includeArchived");
+  });
+
+  check("workspaces.get resolves a workspace and refuses missing or internal ids", async () => {
+    if (!has("workspaceRead")) throw new Skip("workspaceRead not approved");
+    await rejects(() => bridge.workspaces.get(""), "invalid-params", "empty workspaceId");
+    await rejects(() => bridge.workspaces.get("no-such-workspace-compliance"), "not-found", "missing workspaceId");
+    await rejects(() => bridge.workspaces.get("__chief__"), "not-found", "chief workspace hidden");
+    const { workspaces } = await bridge.workspaces.list({ includeArchived: true, includeRetired: true, limit: 1 });
+    if (workspaces.length > 0) {
+      const got = await bridge.workspaces.get(workspaces[0]!.id);
+      eq(got, workspaces[0], "get matches list row");
+    }
   });
 
   check("raw rejections are plain { code, message, data? } objects", async () => {

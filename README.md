@@ -68,7 +68,7 @@ cover the M3 features and `permissions.scopes`; `normalizedScopes` is the expect
 `test-vectors/risk.json` has the shared cases. `riskFlags(grantedScopes)` and
 `defaultExecutionPolicy(grantedScopes)` give the `app.approve` side.
 
-The mock bridge implements `network`, `exec`, `fs`, `clipboard`, `secrets`, `os` and
+The mock bridge implements `workspaces` (M2 `workspaceRead`) as well as `network`, `exec`, `fs`, `clipboard`, `secrets`, `os` and
 `tray` with the contract's scope checks and denial codes (`scope-denied`,
 `private-network-blocked`, `path-outside-root`, `secret-not-bound`, `secret-missing`,
 `user-denied`, `process-killed`). It **never** does real network, process or file

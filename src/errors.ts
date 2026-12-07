@@ -12,6 +12,7 @@ export const BRIDGE_ERROR_CODES = [
   "rate-limited",
   "provider-unknown",
   "model-unknown",
+  "not-found",
   "timeout",
   "invalid-params",
   // M3 (privileged capabilities)

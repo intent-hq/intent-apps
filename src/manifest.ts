@@ -91,6 +91,11 @@ export interface ValidateManifestOptions {
    */
   files?: Iterable<string>;
   /**
+   * Validate for a daemon that advertises `intentAppsWorkspaceRead: 1` (M2).
+   * Default true. When false, the `workspaceRead` feature is `invalid-manifest`.
+   */
+  workspaceRead?: boolean;
+  /**
    * Validate for a daemon that advertises `intentAppsPrivileged: 1` (M3).
    * Default true. When false, the M3 features and `permissions.scopes` are
    * `invalid-manifest`, and (with `install`) a level 3 manifest is
@@ -130,7 +135,7 @@ function bundlePath(v: unknown, field: string, ext: RegExp, extName: string, fil
   return p;
 }
 
-function normalize(doc: unknown, files: Set<string> | null, privileged: boolean): NormalizedManifest {
+function normalize(doc: unknown, files: Set<string> | null, privileged: boolean, workspaceRead: boolean): NormalizedManifest {
   if (!isObject(doc)) throw new Invalid("", "manifest must be a JSON object");
   checkKeys(doc, TOP_KEYS, []);
 
@@ -189,6 +194,9 @@ function normalize(doc: unknown, files: Set<string> | null, privileged: boolean)
   }
   features.forEach((f, i) => {
     const field = pointer("permissions", "features", i);
+    if (!workspaceRead && f === "workspaceRead") {
+      throw new Invalid(field, `feature "${f}" needs a daemon with intentAppsWorkspaceRead`);
+    }
     if (!privileged && (PRIVILEGED_FEATURES as readonly string[]).includes(f)) {
       throw new Invalid(field, `feature "${f}" needs a daemon with intentAppsPrivileged`);
     }
@@ -295,7 +303,7 @@ export function validateManifest(input: unknown, opts: ValidateManifestOptions =
   const files = opts.files === undefined ? null : new Set(opts.files);
   let manifest: NormalizedManifest;
   try {
-    manifest = normalize(doc, files, opts.privileged ?? true);
+    manifest = normalize(doc, files, opts.privileged ?? true, opts.workspaceRead ?? true);
   } catch (e) {
     if (e instanceof Invalid) {
       return { ok: false, error: { code: "invalid-manifest", detail: e.detail, field: e.field } };
