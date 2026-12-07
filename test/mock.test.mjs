@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { createMockBridge, IntentError, connect, resetConnection, wrapBridge } from "../dist/index.js";
 import { runCompliance, formatResults } from "../dist/compliance/index.js";
 
-const ALL = ["notifications", "models", "globalShortcuts", "alwaysOnTop", "clipboardWrite", "openExternal", "tray"];
+const ALL = ["notifications", "models", "workspaceRead", "globalShortcuts", "alwaysOnTop", "clipboardWrite", "openExternal", "tray"];
 const fast = { complete: async (req) => `echo ${req.prompt}` };
 
 async function codeOf(p) {
@@ -300,4 +300,69 @@ test("connect: host bridge, mock fallback and mock: never", () => {
     resetConnection();
     console.warn = warn;
   }
+});
+
+test("workspaces.list and workspaces.get enforce workspaceRead, filtering, pagination and live updates", async () => {
+  const denied = createMockBridge({ level: 2, features: ["models"] });
+  assert.equal((await codeOf(denied.workspaces.list())).code, "forbidden");
+  assert.equal((await codeOf(denied.workspaces.get("mock-ws-active"))).code, "forbidden");
+
+  const level1 = createMockBridge({ level: 1 });
+  assert.equal((await codeOf(level1.workspaces.list())).code, "forbidden");
+
+  let clock = 10_000;
+  const b = createMockBridge({ level: 2, features: ["workspaceRead"], now: () => clock });
+  const active = await b.workspaces.list();
+  assert.deepEqual(
+    active.workspaces.map((w) => w.id),
+    ["mock-ws-active", "mock-ws-untitled"],
+  );
+  assert.equal(active.nextCursor, null);
+
+  const withArchived = await b.workspaces.list({ includeArchived: true });
+  assert.deepEqual(
+    withArchived.workspaces.map((w) => w.id),
+    ["mock-ws-archived", "mock-ws-active", "mock-ws-untitled"],
+  );
+
+  const withRetired = await b.workspaces.list({ includeArchived: true, includeRetired: true });
+  assert.deepEqual(
+    withRetired.workspaces.map((w) => w.id),
+    ["mock-ws-retired", "mock-ws-archived", "mock-ws-active", "mock-ws-untitled"],
+  );
+
+  const p1 = await b.workspaces.list({ includeArchived: true, includeRetired: true, limit: 2 });
+  assert.equal(p1.workspaces.length, 2);
+  assert.notEqual(p1.nextCursor, null);
+  assert.equal((await codeOf(b.workspaces.list({ includeArchived: false, cursor: p1.nextCursor }))).code, "invalid-params");
+  const p2 = await b.workspaces.list({ includeArchived: true, includeRetired: true, limit: 2, cursor: p1.nextCursor });
+  assert.deepEqual(
+    [...p1.workspaces, ...p2.workspaces].map((w) => w.id),
+    ["mock-ws-retired", "mock-ws-archived", "mock-ws-active", "mock-ws-untitled"],
+  );
+  assert.equal(p2.nextCursor, null);
+
+  const got = await b.workspaces.get("mock-ws-active");
+  assert.equal(got.title, "Build hunk diff intent app");
+  assert.equal(got.hasTitle, true);
+  assert.equal((await codeOf(b.workspaces.get("missing-id"))).code, "not-found");
+  assert.equal((await codeOf(b.workspaces.get("__chief__"))).code, "not-found");
+  assert.equal((await codeOf(b.workspaces.get("__home__:x"))).code, "not-found");
+  assert.equal((await codeOf(b.workspaces.get(""))).code, "invalid-params");
+
+  // Live update simulation via mock.setWorkspaces
+  b.mock.setWorkspaces([
+    { ...got, title: "Updated live title", archived: true, status: "Archived" },
+  ]);
+  assert.equal((await b.workspaces.list()).workspaces.length, 0);
+  const updated = await b.workspaces.get("mock-ws-active");
+  assert.equal(updated.title, "Updated live title");
+  assert.equal(updated.archived, true);
+
+  // Rate limit: 60 calls per rolling 60 s
+  clock += 60_001;
+  for (let i = 0; i < 60; i++) await b.workspaces.list();
+  const rl = await codeOf(b.workspaces.list());
+  assert.equal(rl.code, "rate-limited");
+  assert.ok(rl.data.retryAfterMs > 0);
 });

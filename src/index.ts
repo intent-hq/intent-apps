@@ -12,6 +12,7 @@ export {
 export {
   createMockBridge,
   MOCK_PROVIDERS,
+  MOCK_WORKSPACES,
   type MockBridge,
   type MockBridgeOptions,
   type MockCompleteReply,
